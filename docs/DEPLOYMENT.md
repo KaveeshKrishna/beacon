@@ -1,8 +1,17 @@
-# Deployment
+# Deployment on Vercel + Neon
 
-Beacon is designed to run on free infrastructure with no always-on server. The reference stack is **Vercel Hobby + Neon Free + OpenFreeMap**, with optional Relay/Resend for email. Server-side FCM plumbing exists, but the Android client does not register for push in `v0.1.9`.
+This document covers the **Vercel Hobby + Neon Free** deployment. For a home
+VPS with systemd, Caddy, and a local PostgreSQL server, use
+[VPS.md](VPS.md) instead. Both paths run the same application and database
+schema.
 
-If you change any of these choices, keep three invariants: HTTPS everywhere, a Postgres database with TLS, and a scheduler that can call the maintenance route.
+The reference managed stack is **Vercel Hobby + Neon Free + OpenFreeMap**, with
+optional Relay/Resend for email. Server-side FCM plumbing exists, but the
+Android client does not register for push in `v0.1.9`.
+
+If you change any of these choices, keep three invariants: HTTPS everywhere, a
+PostgreSQL database with TLS when it is remote, and a scheduler that can call
+the maintenance route.
 
 ---
 
@@ -60,6 +69,7 @@ Upgrading to 0.1.9 requires one migration before the new server serves traffic: 
 | `APP_URL` | `https://beacon.example.com` | Final HTTPS origin, no trailing slash. Used for cookies, email links, and origin checks. |
 | `TRUSTED_PROXY` | `vercel` | `vercel`, `forwarded`, or `none`. See the reverse proxy note below. |
 | `DATABASE_URL` | `postgresql://...-pooler.../beacon?sslmode=require` | Neon pooled string. |
+| `DATABASE_DRIVER` | `neon` (inferred) | Optional. `neon` uses Neon's HTTP driver; `postgres` uses the standard protocol. Inferred from the URL when unset. |
 | `AUTH_SECRET` | 32 random bytes, base64 | Signs HMACs for sessions, tokens, and IP hashes. |
 | `ENCRYPTION_KEY` | 32 random bytes, base64 | Must decode to exactly 32 bytes. **Back this up.** |
 | `CRON_SECRET` | 32 random bytes, hex | Required to enable the maintenance route. |
@@ -91,7 +101,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 The full list, including Relay/Resend/FCM and map style overrides, is in [`.env.example`](../.env.example).
 
-> **Reverse proxy note:** IP rate limits and audit hashes need the real client address. Forwarded headers can be forged by clients, so Beacon ignores them by default outside Vercel. On Vercel, leave `TRUSTED_PROXY=vercel`; the edge sets the headers and `VERCEL=1`. Behind nginx, Caddy, or Traefik, set `TRUSTED_PROXY=forwarded` **and** make the proxy replace or append the peer address, for example: `proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. If the app is exposed directly, use `TRUSTED_PROXY=none` (all requests share one rate-limit bucket). Never set `forwarded` if clients can reach the origin without passing through the proxy.
+> **Reverse proxy note:** IP rate limits and audit hashes need the real client address. Forwarded headers can be forged by clients, so Beacon ignores them by default outside Vercel. On Vercel, leave `TRUSTED_PROXY=vercel`; the edge sets the headers and `VERCEL=1`. Behind nginx, Caddy, or Traefik, set `TRUSTED_PROXY=forwarded` **and** make the proxy replace or append the peer address, for example: `proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. If the app is exposed directly, use `TRUSTED_PROXY=none` (all requests share one rate-limit bucket). Never set `forwarded` if clients can reach the origin without passing through the proxy. [VPS.md](VPS.md) includes a Caddyfile that overwrites both headers.
 
 ### In-app Android updates
 

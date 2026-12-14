@@ -1,6 +1,6 @@
 # Architecture
 
-Beacon is three cooperating systems: a stateless Next.js application, a Postgres database, and a native Android client. The server owns identity, authorization, policy, and history. The phone owns acquisition, short-term offline storage, and execution of remote actions. No server component ever needs a persistent process, which is what makes the free Vercel/Neon deployment practical.
+Beacon is three cooperating systems: a Next.js application, a PostgreSQL database, and a native Android client. The server owns identity, authorization, policy, and history. The phone owns acquisition, short-term offline storage, and execution of remote actions. The server is stateless: it can run as a long-lived systemd service on a VPS or as serverless functions on Vercel, and it uses either a local PostgreSQL server or Neon.
 
 ---
 
@@ -14,7 +14,7 @@ Beacon is three cooperating systems: a stateless Next.js application, a Postgres
 └───────────────┬───────────────┘
                 │ HTTPS, same-origin
 ┌───────────────▼─────────────────────────────────────────────┐
-│ Next.js 15 on Vercel                                        │
+│ Next.js 15 on a VPS (systemd) or Vercel                     │
 │                                                             │
 │  middleware.ts       per-request CSP nonce, security headers│
 │  app/                landing, security, privacy, terms      │
@@ -31,9 +31,9 @@ Beacon is three cooperating systems: a stateless Next.js application, a Postgres
 │  lib/device          command claim, runtime config          │
 │  lib/crypto          Argon2id, AES-256-GCM, HMAC, tokens    │
 └───────────────┬─────────────────────────────────────────────┘
-                │ pooled TLS (Neon serverless driver)
+                │ TLS when remote; loopback on a VPS
 ┌───────────────▼───────────────┐
-│ Neon Postgres                 │
+│ PostgreSQL (local or Neon)    │
 │ 20 tables, encrypted fields   │
 │ encrypted photo payloads      │
 │ DB-backed rate limits         │
@@ -60,7 +60,7 @@ Beacon is three cooperating systems: a stateless Next.js application, a Postgres
 
 1. `middleware.ts` generates a 128-bit nonce and sets `Content-Security-Policy` on both the forwarded request and the response.
 2. A server component calls `requireVerifiedUser()` (or `requireUser()`), which reads the session cookie and joins `sessions` → `users`.
-3. Data helpers (`src/lib/data/*`) query through the pooled Neon driver and map rows to DTOs. Password hashes and TOTP secrets are never included in session objects.
+3. Data helpers (`src/lib/data/*`) query through the configured driver — Neon's HTTP driver or the standard PostgreSQL driver — and map rows to DTOs. Password hashes and TOTP secrets are never included in session objects.
 4. Client components hydrate and use `fetch` to same-origin API routes. Mutations include JSON content type and are checked against the trusted origin.
 5. The root layout reads the `beacon_theme` cookie and emits `<html class="dark">` when appropriate. There is no blocking inline theme script.
 
@@ -241,8 +241,12 @@ Indexes are chosen for the two dominant reads: latest location per device, and l
 
 ### Next.js ↔ Postgres
 
-- TLS is required by the Neon connection string.
+- A remote database connection must use TLS. A VPS may connect to PostgreSQL
+  over loopback (`sslmode=disable`), because the traffic never leaves the host.
 - Only server modules import `db`; `server-only` guards prevent accidental client bundling.
+- `DATABASE_DRIVER` selects Neon's HTTP driver (`neon`) or the standard
+  PostgreSQL driver (`postgres`). A `*.neon.tech` URL selects Neon by default;
+  everything else uses the standard driver.
 - Secrets are validated at boot. `ENCRYPTION_KEY` must decode to exactly 32 bytes.
 - AES-GCM uses a unique 96-bit IV per encryption and AAD that binds ciphertext to its owner (`totp:{userId}`, `sms:{deviceId}`, `fcm:{deviceId}`, `photo:{deviceId}`).
 
@@ -310,13 +314,26 @@ Key design choices:
 
 ---
 
-## Serverless considerations
+## Hosting considerations
 
-- **Cold starts:** Argon2id runs in WASM; the module is cached by the runtime. Hashing is intentionally expensive (~100–300 ms) and only happens on auth paths.
-- **Connections:** `@neondatabase/serverless` uses HTTP/WebSocket pooling, so there is no per-instance pool to exhaust.
-- **Cron:** Vercel Hobby allows one run per day. The maintenance route is idempotent and safe to call from an external scheduler every 5–15 minutes. `CRON_SECRET` is mandatory when configured; the route returns `503` if it is absent.
-- **`after()`:** geofence and alert work runs after the ingest response, keeping device uploads fast while still completing on Vercel.
-- **Photo size:** request bodies are capped at ~2.1 MB and photos at 1.5 MB, staying under serverless body limits and keeping Postgres row sizes reasonable. Photos are not served through the Next.js image optimizer; the API route decrypts and returns bytes with `no-store`.
+- **Cold starts:** Argon2id runs in WASM; the module is cached by the runtime.
+  Hashing is intentionally expensive (~100–300 ms) and only happens on auth
+  paths. A VPS has no per-request cold start; Vercel may start a new function
+  instance after idle.
+- **Connections:** Neon's HTTP driver needs no local pool. The standard driver
+  uses `postgres.js` with `DATABASE_POOL_MAX` connections (10 by default), so a
+  VPS keeps a small, predictable pool and must stay below PostgreSQL's
+  `max_connections`.
+- **Cron:** on a VPS, `beacon-maintenance.timer` calls the route every 10
+  minutes. On Vercel Hobby, the built-in cron runs once per day and an external
+  scheduler should call it every 5–15 minutes. The route is idempotent;
+  `CRON_SECRET` is mandatory and the route returns `503` if it is absent.
+- **`after()`:** geofence and alert work runs after the ingest response,
+  keeping device uploads fast while still completing in the Node runtime.
+- **Photo size:** request bodies are capped at ~2.1 MB and photos at 1.5 MB,
+  staying under serverless body limits and keeping PostgreSQL row sizes
+  reasonable. Photos are not served through the Next.js image optimizer; the
+  API route decrypts and returns bytes with `no-store`.
 
 ---
 
@@ -330,4 +347,4 @@ The current design comfortably handles a personal or small-family deployment (te
 4. Add a queue for geofence/notification evaluation if `after()` work starts timing out.
 5. Add read replicas for dashboard history queries.
 
-None of these are required for the reference free-tier deployment.
+None of these are required for a personal VPS or a free-tier Vercel + Neon deployment.

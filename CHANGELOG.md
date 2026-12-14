@@ -6,6 +6,21 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
+## Unreleased (main)
+
+### Added
+
+- **Self-hosted VPS deployment path.** Beacon now runs on a single Linux host with Node.js 22, PostgreSQL, Caddy, and systemd, alongside the existing Vercel + Neon deployment. [docs/VPS.md](docs/VPS.md) is the complete install, migration, backup, and upgrade runbook.
+- Deployment templates in [`deploy/`](deploy/): the application unit (`beacon.service`), 10-minute maintenance timer, daily backup timer, Caddyfile with TLS and forwarded-header rewriting, and a production environment example.
+- `DATABASE_DRIVER` (`postgres` or `neon`) and `DATABASE_POOL_MAX` configuration. A `*.neon.tech` URL still selects Neon's HTTP driver; other URLs default to the standard PostgreSQL wire protocol via `postgres.js`.
+
+### Documentation
+
+- Registration and privacy copy now describe both VPS and Vercel hosting.
+- Architecture, operations, deployment, security, threat-model, limitation, email, and API docs describe local PostgreSQL and systemd timers where they previously assumed Vercel + Neon.
+
+---
+
 ## 0.1.9 — 2026-11-17
 
 ### Fixed

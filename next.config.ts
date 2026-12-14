@@ -21,7 +21,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["hash-wasm", "@neondatabase/serverless"],
+  serverExternalPackages: [
+    "hash-wasm",
+    "@neondatabase/serverless",
+    "postgres",
+  ],
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },

@@ -77,7 +77,7 @@ The server can send a Firebase Cloud Messaging data message when a command is cr
 - Email delivery is best-effort: a provider timeout can still result in a delivered message, and a total failure is not retried later.
 - Failover happens after any provider failure, including permanent `4xx` errors. A misconfigured primary can add latency before the fallback is tried.
 - `Retry-After` from a provider is not honored; there is one fixed 300 ms retry per provider.
-- Offline alerts are evaluated by the maintenance route. On Vercel Hobby that is once a day unless an external scheduler calls it more often.
+- Offline alerts are evaluated by the maintenance route. On Vercel Hobby that is once a day unless an external scheduler calls it more often; a VPS runs it every 10 minutes while the supplied timer is enabled.
 - Alert state has cooldowns: offline 24 h, low battery 12 h, SIM change 6 h. A resolved-then-recurring condition may wait for the cooldown.
 - Geofence evaluation is server-side and runs only when a location arrives. A device that stops reporting cannot trigger an exit event. The default **Instant fence alerts** watcher compares a fix about every two minutes with cached geometry and uploads immediately after a confirmed crossing, but Android can delay the service, an indoor fix may not move, and the server still needs the upload. With the watcher off or refused, a crossing is seen at the next check-in. The maintenance cron retries a failed geofence email, but only for 24 hours and only while the cron runs.
 - **Geofence alerts are deliberately debounced.** A fix that is too inaccurate for the fence is ignored, a shallow edge reading only arms a candidate, and the candidate must repeat on the next fix before an event. A 250 m fence with 80 m fixes has roughly a 60 m inside threshold and a 70 m outside threshold; edge jitter inside that band produces no event. The trade-off is latency: an edge crossing can wait for a second fix (about two minutes in watcher mode), while a deep move confirms immediately. Very small fences (50 m) cannot resolve fixes worse than 40 m and will ignore them.
@@ -133,14 +133,15 @@ The server can send a Firebase Cloud Messaging data message when a command is cr
 
 ## 8. Deployment and operations
 
-- The reference stack is Vercel + Neon. Other Node hosts and Postgres providers should work, but are not tested by CI.
-- Vercel Hobby allows one cron run per day. Without an external scheduler, offline alerts can be up to 24 hours late.
-- Neon Free autosuspends; the first request after idle is slower.
-- Free-tier storage is small. Locations and photos are the main consumers; retention defaults are chosen for a family-scale instance, not a fleet.
-- There is no admin dashboard. Incident response is SQL and provider dashboards.
+- Two layouts are supported: a single VPS with systemd, Caddy, and local PostgreSQL ([VPS.md](VPS.md)), and Vercel + Neon ([DEPLOYMENT.md](DEPLOYMENT.md)). Other Node hosts and PostgreSQL providers should work, but are not tested by CI.
+- On Vercel Hobby, the built-in cron runs once per day. Without an external scheduler, offline alerts can be up to 24 hours late. On a VPS, the supplied timer runs every 10 minutes.
+- Neon Free autosuspends; the first request after idle is slower. A VPS has no autosuspend, but you are responsible for patching and monitoring it.
+- Storage is finite. Locations and photos are the main consumers; retention defaults are chosen for a family-scale instance, not a fleet.
+- There is no admin dashboard. Incident response is SQL, `journalctl`, and provider dashboards.
 - There is no built-in `ENCRYPTION_KEY` rotation command. Losing the key makes TOTP secrets, SMS numbers, push tokens, and photos unreadable.
 - There is no durable outbound email queue, no dead-letter queue, and no background job runner.
-- Backup retention depends on your Neon plan. Test a restore; do not assume point-in-time recovery covers your worst outage.
+- Backup retention depends on your host. The VPS backup timer keeps 14 days locally; copy dumps off-host. Test a restore; do not assume any provider's point-in-time recovery covers your worst outage.
+- A VPS operator must patch the OS, Node.js, PostgreSQL, Caddy, and the application. The repository does not include automatic OS updates.
 
 ---
 

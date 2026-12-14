@@ -1,8 +1,13 @@
 # Operations
 
-This is the runbook for a self-hosted Beacon instance. It assumes the reference deployment: Vercel + Neon Postgres + an external scheduler, with optional Relay/Resend email.
+This is the runbook for a self-hosted Beacon instance. It covers both supported
+layouts: a **VPS** running Node.js, PostgreSQL, Caddy, and systemd
+([VPS.md](VPS.md)), and **Vercel + Neon** ([DEPLOYMENT.md](DEPLOYMENT.md)).
+Where the two differ, both commands are shown.
 
-Beacon has no admin console. Operational work is done through the provider dashboards, SQL, and environment variables. Keep a password manager entry for every secret and a named owner for each procedure.
+Beacon has no admin console. Operational work is done through the host or
+provider, SQL, and environment variables. Keep a password manager entry for
+every secret and a named owner for each procedure.
 
 ---
 
@@ -18,12 +23,17 @@ Both are `no-store`. They do not reveal versions, configuration, or error detail
 Monitor at least:
 
 - `/api/health/live` every minute from an external uptime service.
-- `/api/health` every five minutes. A single `503` can be a Neon cold start; alert after three consecutive failures.
+- `/api/health` every five minutes. A single `503` can be a database restart or cold start; alert after three consecutive failures.
 - Cron success. The maintenance route returns `{ "ranAt": ..., "alertsSent": N, "geofenceRetries": N }`; alert if it has not succeeded in 30 minutes. A rising `geofenceRetries` means geofence emails are failing and the route is still retrying them.
 - Email failure rate. Query `email_logs` for a spike in `status = 'failed'`.
-- Database storage and compute. Neon shows both; location retention is the main driver.
+- Database storage and connections. Location retention is the main storage driver. On a VPS also watch `DATABASE_POOL_MAX` against PostgreSQL's `max_connections`.
 
-Vercel logs are the primary application log. The logger redacts keys that look like tokens, passwords, secrets, and authorization headers, but treat all logs as sensitive. Do not paste full request bodies into issues.
+Application logs are the primary diagnostic source:
+
+- **VPS:** `journalctl -u beacon -f` (and `journalctl -u caddy -f` for TLS/proxy errors).
+- **Vercel:** the project's Runtime Logs.
+
+The logger redacts keys that look like tokens, passwords, secrets, and authorization headers, but treat all logs as sensitive. Do not paste full request bodies into issues.
 
 ### Useful queries
 
@@ -41,7 +51,7 @@ where status = 'failed' and created_at > now() - interval '24 hours'
 group by provider, template
 order by count(*) desc;
 
--- Table sizes (Neon SQL editor)
+-- Table sizes (psql or the Neon SQL editor)
 select relname, pg_size_pretty(pg_total_relation_size(relid)) as size
 from pg_catalog.pg_statio_user_tables
 order by pg_total_relation_size(relid) desc;
@@ -71,7 +81,11 @@ Each run:
 6. Retries geofence emails whose `notified_at` is still null in the last 24 hours, at most 50 per run. Each row is claimed before sending, so overlapping runs do not duplicate an alert.
 7. Evaluates offline devices and sends at most one alert per device per 24 hours.
 
-`vercel.json` schedules one run per day at 03:00 UTC. Hobby accounts cannot run more often. For timely offline alerts, add an external scheduler every 5–15 minutes; see [DEPLOYMENT.md](DEPLOYMENT.md#3-schedule-maintenance).
+On a **VPS**, `beacon-maintenance.timer` runs every 10 minutes. On **Vercel**,
+`vercel.json` schedules one run per day at 03:00 UTC and Hobby accounts cannot
+run more often; add an external scheduler every 5–15 minutes for timely offline
+alerts. See [VPS.md](VPS.md#9-schedule-maintenance-and-backups) or
+[DEPLOYMENT.md](DEPLOYMENT.md#3-schedule-maintenance).
 
 A run is not transactional. If it fails partway, earlier deletes remain and later steps are skipped. Re-running is safe. The route has `maxDuration = 60`; on a very large database, split cleanup by lowering retention or running the SQL manually.
 
@@ -122,7 +136,7 @@ To rotate:
 1. Generate a new 32-byte base64 key.
 2. Take a verified database backup.
 3. Run a one-off script with both keys available. For each encrypted row, decrypt with the old key and the row's AAD, then re-encrypt with the new key. Preserve the `v1.iv.ciphertext.tag` format.
-4. Update `ENCRYPTION_KEY` in Vercel and redeploy.
+4. Update `ENCRYPTION_KEY` in `/opt/beacon/.env.production` and run `systemctl restart beacon` on a VPS, or update it in Vercel and redeploy.
 5. Verify TOTP login, a device heartbeat (SMS number), and one photo fetch.
 6. Keep the old key offline until the backup expires.
 
@@ -136,7 +150,7 @@ Procedure:
 
 1. Announce a maintenance window.
 2. Generate a new base64 secret and update `AUTH_SECRET`.
-3. Redeploy.
+3. Restart Beacon on a VPS, or redeploy on Vercel.
 4. Every user must sign in again. Every device must be removed and re-paired.
 5. Issue new recovery codes to users who rely on them.
 
@@ -147,8 +161,9 @@ Rotate immediately if the secret is exposed. The security cost of a forced re-pa
 Independent of all other secrets. Rotate it and update the scheduler in the same window:
 
 1. Generate a new hex secret.
-2. Update Vercel and the external scheduler.
-3. Redeploy.
+2. On a VPS, update `/opt/beacon/.env.production` (the maintenance script reads
+   it on every run); on Vercel, update the project and the external scheduler.
+3. Restart or redeploy the app so the route sees the new value.
 4. Confirm the next scheduled run returns `200`.
 
 ### Provider keys
@@ -163,19 +178,29 @@ The release keystore is not a server secret, but losing it prevents updates to a
 
 ## 5. Backups and disaster recovery
 
-Neon Free includes a short restore window. Confirm the exact window in the Neon console and do not assume it is long enough.
+**VPS:** `beacon-backup.timer` writes a custom-format dump to
+`/var/backups/beacon` daily and keeps 14 days locally. Copy the dumps off the
+VPS. The units and restore commands are in
+[VPS.md](VPS.md#9-schedule-maintenance-and-backups).
+
+**Vercel + Neon:** Neon Free includes a short restore window. Confirm the exact
+window in the Neon console and do not assume it is long enough. Take your own
+`pg_dump` as well.
 
 - **RPO:** the last successful backup or point-in-time restore point.
-- **RTO:** time to provision a database, restore, set `DATABASE_URL`, run migrations (normally no-op), and redeploy. Expect 15–60 minutes.
+- **RTO:** time to restore the database, set `DATABASE_URL`, run migrations
+  (normally no-op), and restart or redeploy. Expect 15–60 minutes.
 
-Practice a restore into a separate Neon branch:
+Practice a restore into a separate database:
 
 ```bash
-pg_dump "$DATABASE_URL" --format=custom --file=beacon-backup.dump
+pg_dump "$DATABASE_URL" --format=custom --no-owner --file=beacon-backup.dump
 pg_restore --clean --if-exists --no-owner --dbname "$RESTORE_URL" beacon-backup.dump
 ```
 
-Use a direct (non-pooler) connection string for `pg_dump` when possible. After restoring, verify `/api/health`, sign in, and fetch one device and one photo. A backup is not proven until a restore is.
+Use a direct (non-pooler) connection string for `pg_dump` when possible. After
+restoring, verify `/api/health`, sign in, and fetch one device and one photo. A
+backup is not proven until a restore is.
 
 Keep offline copies of `ENCRYPTION_KEY` and `AUTH_SECRET`. A database restore without `ENCRYPTION_KEY` loses TOTP, SMS, push, and photos. A restore without `AUTH_SECRET` signs everyone out and requires re-pairing, but preserves data.
 
@@ -194,7 +219,7 @@ Keep offline copies of `ENCRYPTION_KEY` and `AUTH_SECRET`. A database restore wi
 
 ### Steps
 
-1. **Preserve evidence.** Export relevant `audit_logs`, `email_logs`, and Vercel logs before rotating or deleting anything. Do not copy location data into tickets.
+1. **Preserve evidence.** Export relevant `audit_logs`, `email_logs`, and the application/proxy logs (`journalctl` on a VPS, Runtime Logs on Vercel) before rotating or deleting anything. Do not copy location data into tickets.
 2. **Contain.** Depending on the incident:
    - Set `ALLOW_SIGNUPS=false`.
    - Rotate `AUTH_SECRET` (forces re-login and re-pairing).
@@ -222,7 +247,7 @@ Keep offline copies of `ENCRYPTION_KEY` and `AUTH_SECRET`. A database restore wi
 
 ### Compromised database
 
-Assume all location history, emails, and encrypted fields are exposed. `ENCRYPTION_KEY` may also be exposed if the attacker reached the environment. Rotate the database credentials, Neon project access, Vercel tokens, and — after restoring integrity — all application secrets. Inform users plainly; do not claim encryption saved data that the attacker could decrypt.
+Assume all location history, emails, and encrypted fields are exposed. `ENCRYPTION_KEY` may also be exposed if the attacker reached the environment. Rotate the database credentials, hosting/provider access, SSH keys, and — after restoring integrity — all application secrets. Inform users plainly; do not claim encryption saved data that the attacker could decrypt.
 
 ### Abusive tracking report
 
@@ -273,16 +298,17 @@ Beacon is not a covert surveillance product. If an instance is reported as used 
 ### Weekly
 
 - Confirm the cron ran and `alertsSent` and `geofenceRetries` look plausible.
-- Check `/api/health` and deployment errors.
+- Check `/api/health` and application/proxy errors.
 - Review email failures and provider suppression lists.
-- Check Neon storage trend.
+- Check the database size trend (Neon console, or `psql`/`du` on a VPS).
+- On a VPS, confirm `systemctl list-timers --all | grep beacon` shows both timers.
 
 ### Monthly
 
 - Apply dependency updates from Dependabot; run typecheck, lint, tests, and a production build.
-- Verify a database backup restore into a branch.
+- Verify a database backup restore into a scratch database or Neon branch.
 - Review audit actions for unexpected admin-level changes (there is no admin role; look for account, MFA, device, and reconnect events).
-- Confirm the external scheduler is still enabled.
+- Confirm the scheduler is still enabled (systemd timer on a VPS, external scheduler on Vercel).
 - Test one device: locate, ring, lost mode, photo.
 
 ### Quarterly
@@ -302,14 +328,16 @@ Follow the upgrade checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-backups-and-upgr
 
 | Resource | Pressure point | Mitigation |
 | --- | --- | --- |
-| Neon storage | Location rows and photos | Lower `LOCATION_RETENTION_DAYS`; photos are capped per device and 30 days |
-| Neon compute | Cold starts after idle | Accept the first-request latency; keep the scheduler warm if needed |
-| Vercel function duration | Photo upload and cron | Photo cap is 1.5 MB; cron is 60 s |
-| Vercel bandwidth | Photo downloads and map tiles | Map tiles come from OpenFreeMap, not Vercel; photos are the main cost |
+| PostgreSQL storage | Location rows and photos | Lower `LOCATION_RETENTION_DAYS`; photos are capped per device and 30 days |
+| PostgreSQL connections | Pool exhaustion | Keep `DATABASE_POOL_MAX` below PostgreSQL's `max_connections`; the VPS default is 10 |
+| Node process | Photo upload and cron | 1–2 GB RAM is enough for a family instance; the cron route has a 60 s cap |
+| Bandwidth | Photo downloads and map tiles | Map tiles come from OpenFreeMap, not your server; photos are the main cost |
 | Resend | 3,000/month free | Alert cooldowns and per-user opt-in limit volume |
 | OpenFreeMap | Fair use | No prefetching, offline tile packs, or bulk scraping |
 
-Beacon has no always-on worker. The first scaling step is a paid database tier, not an architecture change.
+On a VPS the Node process is always running; that is expected and is what
+removes the serverless cold-start and Neon autosuspend trade-offs. The first
+scaling step is more RAM/disk or a larger database, not an architecture change.
 
 ---
 

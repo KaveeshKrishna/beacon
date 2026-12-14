@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the Beacon PostgreSQL database
+Documentation=https://github.com/KaveeshKrishna/beacon/blob/main/docs/VPS.md
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/beacon-backup
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

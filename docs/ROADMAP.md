@@ -10,7 +10,7 @@ This roadmap is ordered by risk and user value, not by novelty. Dates are delibe
 
 1. **No covert capture.** Camera, microphone, and screen access stay foreground and user-mediated.
 2. **No false guarantees.** If Android does not permit it, the UI says so.
-3. **Self-hostable first.** Features must work on Vercel + Neon Free without an always-on worker.
+3. **Self-hostable first.** Features must work on a small VPS and on Vercel + Neon Free without requiring an external worker.
 4. **Small dependency surface.** Prefer platform APIs over new SDKs, especially on the device.
 5. **Security changes need tests and documentation.** A control without a test is a hope.
 
@@ -192,6 +192,6 @@ Open an issue with:
 2. Which platform constraint applies.
 3. The security and privacy impact.
 4. A testable acceptance criterion.
-5. Whether it works on Vercel Hobby + Neon Free.
+5. Whether it works on a small VPS and on Vercel Hobby + Neon Free.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the workflow. Roadmap items that weaken the threat model or require covert behavior will be declined.

@@ -126,7 +126,7 @@ const faqs = [
   {
     question: "Can I self-host it?",
     answer:
-      "Yes. The web app targets Vercel's free tier and any Postgres provider — Neon is the documented default. The Android app is built locally with Android Studio or Gradle. Deployment and build guides are in the repository.",
+      "Yes. The web app runs on a home VPS with Node.js, PostgreSQL, Caddy, and systemd, or on Vercel with Neon. The Android app is built locally with Android Studio or Gradle. Deployment and build guides are in the repository.",
   },
 ];
 
@@ -174,7 +174,7 @@ export default function HomePage() {
               </div>
               <div className="fade-up fade-up-3 mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[11.5px] text-faint">
                 {[
-                  "Self-host on Vercel + Neon",
+                  "Self-host on a VPS or Vercel",
                   "AGPL-3.0",
                   "Pair in under a minute",
                 ].map((item) => (

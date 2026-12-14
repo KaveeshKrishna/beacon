@@ -76,7 +76,7 @@ Out of scope:
 - Missing features that are explicitly listed as limitations (for example, no remote wipe or no covert camera).
 - Reports from automated scanners without a demonstrated impact.
 - Denial of service through volumetric traffic.
-- Issues in Vercel, Neon, Relay, Resend, OpenFreeMap, or Android itself. Report those upstream.
+- Issues in Vercel, Neon, your VPS provider, Relay, Resend, OpenFreeMap, or Android itself. Report those upstream.
 
 The full assets, adversaries, and residual risks are in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
@@ -110,14 +110,16 @@ Use this before exposing an instance to the public internet. It is also linked f
 
 - [ ] `APP_URL` is the final HTTPS origin, with no trailing slash.
 - [ ] `TRUSTED_PROXY` matches the deployment: `vercel` on Vercel, `forwarded` only behind a proxy that overwrites the peer address, otherwise `none`.
+- [ ] On a VPS, Node binds to `127.0.0.1`, PostgreSQL is not publicly reachable, and only 22/80/443 are open.
 - [ ] `AUTH_SECRET`, `ENCRYPTION_KEY`, and `CRON_SECRET` are independently generated and stored in a password manager.
 - [ ] `ENCRYPTION_KEY` decodes to exactly 32 bytes and has an offline backup.
 - [ ] `EMAIL_DEV_LOG=false` and `ALLOW_SIGNUPS` reflects your intent.
 - [ ] Relay/Resend domains are verified; SPF, DKIM, and DMARC are configured.
 - [ ] Cron is protected and scheduled at least every 15 minutes.
-- [ ] Database backups are enabled and a restore has been tested.
-- [ ] Neon and Vercel access is limited to the operator, with MFA on both accounts.
-- [ ] No `.env`, keystore, `local.properties`, APK, or personal notes are tracked.
+- [ ] Database backups are enabled, copied off-host where applicable, and a restore has been tested.
+- [ ] Hosting, SSH, and database access is limited to the operator, with MFA where the provider supports it.
+- [ ] The OS, Node.js, PostgreSQL, and Caddy receive security updates.
+- [ ] No `.env`, `.env.production`, keystore, `local.properties`, APK, dump, or personal notes are tracked.
 - [ ] The release APK is signed with a key that is not in the repository, and its SHA-256 is published.
 - [ ] If in-app updates are enabled, `/api/app/update` serves the intended version and checksum, and the downloaded APK passes the app's signature check.
 - [ ] `FLAG_SECURE` is active in the release build.
@@ -140,7 +142,7 @@ These are accepted for `v0.1.9` and documented rather than hidden:
 6. IP addresses are keyed-hashed, not anonymous. The HMAC key is `AUTH_SECRET`; if that secret leaks, IPv4 space can be enumerated.
 7. Email is not end-to-end encrypted.
 8. SIM removal cannot be prevented, and factory reset removes protection.
-9. The free-tier cron is daily unless an external scheduler is added.
+9. Vercel Hobby's cron is daily unless an external scheduler is added. A VPS uses the supplied 10-minute timer but the operator must keep it enabled and monitor it.
 10. FCM is not wired into the Android app, so command latency is bounded by polling.
 11. The 10-failure account lockout can be abused to deny sign-in for 15 minutes. The IP limiter raises the cost, but a distributed attacker who knows an address can still trigger it.
 12. Device bearer tokens are long-lived credentials. Anyone who extracts one from a rooted device can act as that device until it is revoked.

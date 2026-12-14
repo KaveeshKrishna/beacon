@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Beacon maintenance every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+AccuracySec=30s
+Unit=beacon-maintenance.service
+
+[Install]
+WantedBy=timers.target

@@ -19,13 +19,13 @@ This document describes what Beacon protects, who it protects against, and where
 | Install fingerprint | Medium | SHA-256 of `ANDROID_ID`, signing certificate, and package; opaque hash in `devices.install_hash` |
 | Device biometric | Critical | Android biometric hardware; never sent to the server |
 | TOTP secret / recovery codes | Critical | AES-GCM ciphertext / HMAC hashes; plaintext shown once |
-| Location history | High | `locations` rows; TLS to Neon; no field-level encryption |
+| Location history | High | `locations` rows; TLS to a remote PostgreSQL, loopback on a VPS; no field-level encryption |
 | Evidence photos | High | AES-GCM ciphertext in `device_photos.data_enc` |
 | SMS fallback number | High | AES-GCM ciphertext in `devices.fallback_sms_enc` |
 | Email addresses | Medium | `users.email`, `email_logs.to_email`; needed for delivery |
 | Device metadata | Medium | Model, Android version, battery, network, SIM state |
 | Audit trail | Medium | `audit_logs`, hashed IP and user agent |
-| Configuration secrets | Critical | Vercel environment variables; never in the repo |
+| Configuration secrets | Critical | Server environment variables (systemd env file or Vercel); never in the repo |
 | App update package | High | Downloaded over HTTPS; SHA-256, package name, version name, and signing certificate verified before the `PackageInstaller` session |
 
 ---
@@ -93,14 +93,14 @@ Has an unlocked phone with an approved account link, reinstalls the app to claim
 ## 3. Trust boundaries
 
 ```
-[Browser] ──TLS──▶ [Next.js/Vercel] ──TLS──▶ [Neon Postgres]
+[Browser] ──TLS──▶ [Next.js / VPS or Vercel] ──TLS or loopback──▶ [PostgreSQL]
     │                     │
     │ approval            ├──▶ [Relay / Resend]
     └──── beacon:// ──────┤
                           ├──▶ [FCM] (server-side only; no client registration yet)
                           └──▶ [OpenFreeMap tiles] (browser only)
 
-[Android app] ──TLS──▶ [Next.js/Vercel]
+[Android app] ──TLS──▶ [Next.js / VPS or Vercel]
        │
        ├──▶ [Android Keystore]  (hardware-backed on most devices)
        └──▶ [Android biometric] (local gate for MFA reset)
@@ -202,13 +202,13 @@ These are known and accepted for `v0.1.9`:
 
 1. **No certificate pinning.** Self-hosting and certificate rotation make pinning a poor default. A compromised system CA, or a rooted device with a modified trust store, can intercept traffic. User-installed CAs are not trusted.
 2. **No hardware-backed attestation.** The server cannot prove the app binary is unmodified. Rooted clients can forge locations.
-3. **Location data is not field-encrypted.** It is protected by TLS, database access controls, and Neon’s at-rest encryption, but a database operator can read it. Encrypting every coordinate would break range queries.
+3. **Location data is not field-encrypted.** It is protected by TLS for remote connections, database access controls, and the host's disk encryption, but a database operator can read it. Encrypting every coordinate would break range queries.
 4. **Photos are decrypted in the server process.** The key is available to the running application; this is necessary to serve them.
 5. **IP addresses are keyed-hashed, not anonymous.** The HMAC key is `AUTH_SECRET`; without it, IPv4 space cannot be enumerated cheaply. If the secret leaks, it can. Rotate the secret to break correlation.
 6. **Email is not end-to-end encrypted.** Relay/Resend and the recipient provider can read verification and alert emails.
 7. **SIM removal cannot be prevented.** Beacon reports state and can alert. With device admin enabled, the owner can opt into a screen lock after a READY→ABSENT transition, but a thief can avoid it by leaving the SIM in place; Android does not grant apps a lockout primitive.
 8. **Factory reset removes protection.** A reset device cannot be tracked by the installed app.
-9. **Free-tier cron is daily.** Without an external scheduler, offline alerts can be delayed by up to 24 hours.
+9. **Maintenance cadence depends on the scheduler.** A VPS uses the supplied 10-minute timer, which the operator must keep enabled. Vercel Hobby's built-in cron is daily, so without an external scheduler offline alerts can be delayed by up to 24 hours.
 10. **No independent audit.** The code has unit tests and a documented review, but no third-party penetration test.
 11. **Account lockout is a denial-of-service lever.** Ten failed passwords lock an account for 15 minutes. Per-IP limits raise the cost, but a distributed attacker who knows an address can still trigger it. The lockout is intentional protection against password guessing.
 12. **Device bearer tokens are long-lived credentials.** A rooted device can expose its Keystore-protected token while the app is running. Revoking the device from the dashboard ends access, but detection is the operator’s responsibility.
@@ -255,7 +255,7 @@ Use this before exposing an instance to the public internet:
 - [ ] Cron is protected and scheduled at least every 15 minutes.
 - [ ] Database backups are enabled and restore-tested.
 - [ ] If in-app updates are enabled, the manifest points at the intended signed APK and its matching checksum.
-- [ ] Neon and Vercel access is limited to the operator, with MFA enabled on both.
+- [ ] Hosting, SSH, and database access is limited to the operator, with MFA where the provider supports it.
 - [ ] No `.env`, keystore, `local.properties`, or personal notes are tracked.
 - [ ] Release APK is signed with a key that is not in the repository.
 - [ ] `FLAG_SECURE` is active in the release build (it is disabled only in debug).

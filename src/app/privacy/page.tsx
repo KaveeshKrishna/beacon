@@ -146,9 +146,9 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-2 pl-5">
           <li>
             <strong className="font-medium text-ink">Hosting and database.</strong>{" "}
-            The web application and database may run on Vercel, Neon or another
-            provider. Those providers process account and location data on the
-            operator&apos;s instructions.
+            The web application and database may run on the operator&apos;s own
+            VPS, or on Vercel, Neon or another provider. Those providers process
+            account and location data on the operator&apos;s instructions.
           </li>
           <li>
             <strong className="font-medium text-ink">Email.</strong> Relay and/or

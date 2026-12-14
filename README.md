@@ -1,6 +1,6 @@
 # Beacon
 
-**An Android-first, offline-resilient device locator.** A Next.js dashboard, a Neon Postgres data layer, and a native Kotlin app that keeps working when the network does not.
+**An Android-first, offline-resilient device locator.** A Next.js dashboard, a PostgreSQL data layer, and a native Kotlin app that keeps working when the network does not.
 
 Beacon is designed for the worst day: the phone is lost or stolen, mobile data is unreliable, the battery is low, and the person holding it may not be cooperative. It stays deliberately honest about what Android permits — there is no covert camera, no silent background recording, and no pretend remote wipe.
 
@@ -9,6 +9,10 @@ Beacon is designed for the worst day: the phone is lost or stolen, mobile data i
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84)](https://developer.android.com)
 
 > **Status:** `v0.1.9` is a complete, self-hostable vertical slice. It has not yet been through an independent security audit. Read [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before relying on it in a real emergency.
+>
+> **Installing on a VPS?** Start with [docs/VPS.md](docs/VPS.md). The Android
+> release signing key is not in this repository; read
+> [§11](docs/VPS.md#11-android-apk-and-in-app-updates) before rebuilding the app.
 
 ---
 
@@ -31,15 +35,15 @@ Beacon is designed for the worst day: the phone is lost or stolen, mobile data i
 | Updates | In-app download with SHA-256 and signing-certificate verification, then Android's mandatory install confirmation |
 | Email | Relay-first / Resend-first / single-provider modes, retry and failover, per-user override, delivery log |
 | UI | Responsive dark/light dashboard, MapLibre + OpenFreeMap (no API key), Google Maps hand-off |
-| Ops | Health checks, retention cron, rate limits, audit trail, Vercel + Neon deployment |
+| Ops | Health checks, retention cron, rate limits, audit trail, VPS (systemd + Caddy) or Vercel + Neon deployment |
 
 ## Architecture
 
 ```
- Android app                         Vercel (Next.js 15)                Neon Postgres
- ┌──────────────────────┐   HTTPS   ┌────────────────────────┐   TLS   ┌──────────────────┐
+ Android app                    VPS or Vercel (Next.js 15)          PostgreSQL
+ ┌──────────────────────┐   HTTPS   ┌────────────────────────┐  TLS/lo ┌──────────────────┐
  │ Compose UI           │ ────────▶ │ /api/device/*          │ ──────▶ │ 20 tables        │
- │ WorkManager + FGS    │  bearer   │ /api/devices/*         │  pooled │ encrypted fields │
+ │ WorkManager + FGS    │  bearer   │ /api/devices/*         │ pooled  │ encrypted fields │
  │ encrypted SQLite     │ ◀──────── │ /api/auth/*            │ ◀────── │ encrypted photos │
  │ Android Keystore     │  commands │ MapLibre + OpenFreeMap │         │ rate limits      │
  └──────────────────────┘           └────────────────────────┘         └──────────────────┘
@@ -54,7 +58,7 @@ The web app never stores a device password. Pairing exchanges a short-lived, one
 ### Requirements
 
 - Node.js 22+ and npm 10+
-- A PostgreSQL database with TLS — [Neon](https://neon.tech) free tier is the reference target
+- PostgreSQL 15+ — a local server on a VPS, or a managed provider such as [Neon](https://neon.tech)
 - JDK 17 and Android SDK 36 for the app (Android Studio or command-line tools)
 
 ### 1. Install and configure
@@ -72,7 +76,10 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" # EN
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"    # CRON_SECRET
 ```
 
-Set `DATABASE_URL`, `APP_URL`, and the generated values in `.env.local`. Every variable is documented in [`.env.example`](.env.example).
+Set `DATABASE_URL`, `APP_URL`, and the generated values in `.env.local`. For a
+local PostgreSQL server also set `DATABASE_DRIVER=postgres`; a `*.neon.tech`
+URL selects the Neon HTTP driver automatically. Every variable is documented
+in [`.env.example`](.env.example).
 
 ### 2. Migrate and run
 
@@ -95,7 +102,17 @@ The debug build uses `dev.beacon.app.debug` so it can sit beside a release insta
 
 ## Deploy
 
-The reference deployment is Vercel Hobby + Neon Free:
+Two paths are supported:
+
+### VPS (recommended for a private instance)
+
+A single Linux host running Node.js 22, PostgreSQL, Caddy, and systemd. The
+repository includes the unit files, Caddy configuration, maintenance timer,
+and backup timer in [`deploy/`](deploy/). The complete runbook is
+[docs/VPS.md](docs/VPS.md); it covers a fresh install, HTTPS, email, APK
+hosting, backups, upgrades, and migrating an existing Neon database.
+
+### Vercel + Neon
 
 1. Push the repository to GitHub.
 2. Import it in Vercel and add the environment variables from `.env.example`.
@@ -104,7 +121,10 @@ The reference deployment is Vercel Hobby + Neon Free:
 5. Deploy. The included [`vercel.json`](vercel.json) registers one daily maintenance run.
 6. To enable in-app Android updates, set `BEACON_ANDROID_UPDATE_MANIFEST_URL` (or the explicit `BEACON_ANDROID_VERSION`, `BEACON_ANDROID_APK_URL`, and `BEACON_ANDROID_APK_SHA256` values) and redeploy. The app verifies the download and hands it to Android's package installer, which shows the system update confirmation.
 
-Vercel Hobby allows only one cron run per day. Offline alerts therefore need an external scheduler hitting `/api/cron/maintenance` every 5–15 minutes with `Authorization: Bearer $CRON_SECRET`. Full instructions, including a free scheduler option, are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Vercel Hobby allows only one cron run per day. Offline alerts therefore need an
+external scheduler hitting `/api/cron/maintenance` every 5–15 minutes with
+`Authorization: Bearer $CRON_SECRET`. Full instructions, including a free
+scheduler option, are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Security posture
 
@@ -135,9 +155,10 @@ src/
     email/             Provider abstraction, templates, failover
     device/            Command claiming and runtime config
 drizzle/               Generated SQL migrations
+deploy/                systemd units, Caddyfile, maintenance/backup scripts, env example
 android/               Kotlin + Jetpack Compose app
 test/                  Vitest unit tests
-docs/                  Architecture, deployment, API, threat model, operations
+docs/                  Architecture, VPS/deployment, API, threat model, operations
 scripts/               Brand asset generation
 ```
 
@@ -145,9 +166,10 @@ scripts/               Brand asset generation
 
 | Document | Purpose |
 | --- | --- |
+| [docs/VPS.md](docs/VPS.md) | Complete VPS install: Node, PostgreSQL, Caddy, systemd, backups, migration |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, schema, and design choices |
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Assets, adversaries, controls, and residual risk |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Vercel, Neon, migrations, cron, domains, backups |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Vercel + Neon, migrations, cron, domains, backups |
 | [docs/API.md](docs/API.md) | Web and device API reference |
 | [docs/ANDROID.md](docs/ANDROID.md) | Build, sign, pair, permissions, tracking internals |
 | [docs/EMAIL.md](docs/EMAIL.md) | Relay and Resend setup, priority, failover, logs |

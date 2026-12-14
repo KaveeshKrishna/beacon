@@ -25,6 +25,14 @@ const envSchema = z.object({
       );
     }, "APP_URL must use https:// in production (http:// is allowed only for localhost)."),
   DATABASE_URL: z.string().min(1),
+  /**
+   * `neon` uses Neon's HTTP driver; `postgres` uses the standard PostgreSQL
+   * wire protocol and works with a VPS, Docker, or any managed provider.
+   * When unset, a `*.neon.tech` URL selects `neon` and everything else
+   * selects `postgres`.
+   */
+  DATABASE_DRIVER: z.enum(["neon", "postgres"]).optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   AUTH_SECRET: z.string().min(32),
   /**
    * Which proxy headers may be trusted for the client IP.

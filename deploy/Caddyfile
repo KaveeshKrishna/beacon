@@ -1,0 +1,17 @@
+# Copy to /etc/caddy/Caddyfile and replace beacon.example.com with your domain.
+# Caddy obtains and renews the TLS certificate automatically.
+beacon.example.com {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:3000 {
+		# Overwrite, rather than append to, client-supplied forwarding headers.
+		# This is what makes TRUSTED_PROXY=forwarded safe.
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+
+	# Uncomment to write access logs to the journal.
+	# log
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Beacon database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=beacon-backup.service
+
+[Install]
+WantedBy=timers.target

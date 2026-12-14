@@ -1,0 +1,11 @@
+[Unit]
+Description=Beacon retention and offline-alert maintenance
+Documentation=https://github.com/KaveeshKrishna/beacon/blob/main/docs/VPS.md
+After=network-online.target beacon.service
+Wants=beacon.service
+
+[Service]
+Type=oneshot
+User=beacon
+Group=beacon
+ExecStart=/usr/local/bin/beacon-maintenance

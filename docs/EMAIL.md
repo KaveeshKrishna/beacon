@@ -130,7 +130,7 @@ Alert email is opt-in per user and per alert type in **Settings → Notification
 | Low battery | On ingest, ≤15%, not charging | 12 hours per device |
 | SIM change | On heartbeat/ingest when the state changes | 6 hours per device |
 
-Alert state lives in `device_alert_state`. A successful check-in clears the offline marker, so a device that reconnects and later goes offline can alert again after the cooldown. The maintenance route must run frequently for offline alerts to be timely; the Vercel Hobby cron is once daily. See [DEPLOYMENT.md](DEPLOYMENT.md#3-schedule-maintenance).
+Alert state lives in `device_alert_state`. A successful check-in clears the offline marker, so a device that reconnects and later goes offline can alert again after the cooldown. The maintenance route must run frequently for offline alerts to be timely. A VPS runs it every 10 minutes via `beacon-maintenance.timer`; Vercel Hobby's built-in cron is once daily and needs an external scheduler. See [VPS.md](VPS.md#9-schedule-maintenance-and-backups) or [DEPLOYMENT.md](DEPLOYMENT.md#3-schedule-maintenance).
 
 Alert delivery is best-effort and swallowed after logging. A failed alert does not block location ingest or other devices.
 
@@ -175,7 +175,10 @@ Useful checks:
 # Verify the provider configuration without sending
 curl -s https://beacon.example.com/api/health
 
-# Tail Vercel logs for the email subsystem
+# VPS: tail the application log for the email subsystem
+journalctl -u beacon -f
+
+# Vercel: tail the deployment log
 vercel logs --follow
 ```
 

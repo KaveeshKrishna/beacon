@@ -2,7 +2,7 @@
 
 Beacon exposes a small JSON API over HTTPS. The dashboard and the Android app use the same deployment, but they authenticate differently:
 
-- **Dashboard routes** (`/api/auth/*`, `/api/devices/*`, `/api/settings/*`, `/api/account/*`) use the `HttpOnly` session cookie. State-changing requests must also send an `Origin` header matching `APP_URL` (or a permitted Vercel origin) and `Content-Type: application/json`.
+- **Dashboard routes** (`/api/auth/*`, `/api/devices/*`, `/api/settings/*`, `/api/account/*`) use the `HttpOnly` session cookie. State-changing requests must also send an `Origin` header matching `APP_URL` (or a permitted Vercel preview origin) and `Content-Type: application/json`.
 - **Device routes** (`/api/device/*`) use a per-device bearer token. They do not use cookies or Origin checks. The phone has no account password.
 - **Mobile account routes** (`/api/mobile/*`) use a narrow, short-lived mobile bearer token obtained after a PKCE approval in the browser. They can list the account's devices, read their latest locations, and perform a Tier 1 MFA reset. They cannot issue commands, change settings, or read history.
 
@@ -83,7 +83,7 @@ Timestamps are RFC 3339 strings in UTC, for example `2026-10-23T14:05:00.000Z`. 
 
 ### Rate limits
 
-Limits are fixed-window counters stored in Postgres, so they survive serverless cold starts. A rejected request returns `429 rate_limited` with `Retry-After` in seconds. Identifiers are hashed before storage.
+Limits are fixed-window counters stored in PostgreSQL, so they survive process restarts and serverless cold starts. A rejected request returns `429 rate_limited` with `Retry-After` in seconds. Identifiers are hashed before storage.
 
 | Bucket | Limit |
 | --- | --- |
@@ -1101,7 +1101,7 @@ The route is idempotent and safe to call frequently. It:
 }
 ```
 
-Schedule it every 5–15 minutes with an external scheduler when using Vercel Hobby; the built-in cron runs only once per day. Never put the secret in a query string.
+On a VPS, the supplied `beacon-maintenance.timer` calls it every 10 minutes. On Vercel Hobby, the built-in cron runs only once per day; add an external scheduler every 5–15 minutes. Never put the secret in a query string.
 
 ---
 
