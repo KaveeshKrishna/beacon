@@ -40,8 +40,8 @@ Beacon is designed for the worst day: the phone is lost or stolen, mobile data i
 ## Architecture
 
 ```
- Android app                    VPS or Vercel (Next.js 15)          PostgreSQL
- ┌──────────────────────┐   HTTPS   ┌────────────────────────┐  TLS/lo ┌──────────────────┐
+ Android app                    VPS or Vercel (Next.js 15)     PostgreSQL (TLS or loopback)
+ ┌──────────────────────┐   HTTPS   ┌────────────────────────┐   TLS   ┌──────────────────┐
  │ Compose UI           │ ────────▶ │ /api/device/*          │ ──────▶ │ 20 tables        │
  │ WorkManager + FGS    │  bearer   │ /api/devices/*         │ pooled  │ encrypted fields │
  │ encrypted SQLite     │ ◀──────── │ /api/auth/*            │ ◀────── │ encrypted photos │
@@ -174,7 +174,7 @@ scripts/               Brand asset generation
 | [docs/ANDROID.md](docs/ANDROID.md) | Build, sign, pair, permissions, tracking internals |
 | [docs/EMAIL.md](docs/EMAIL.md) | Relay and Resend setup, priority, failover, logs |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Monitoring, key rotation, incidents, retention |
-| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | What Android and the free stack cannot do |
+| [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | What Android and hosting cannot do |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Planned work after `v0.1.9` |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and security policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow and review standards |

@@ -28,12 +28,12 @@ Caddy  ── automatic TLS, reverse proxy ──▶  127.0.0.1:3000
                                       Next.js 15 (systemd)
                                               │
                                               ▼
-                                      PostgreSQL 16/17
+                                      PostgreSQL 15+
                                        127.0.0.1:5432
 
 systemd timers:
   beacon-maintenance.timer  every 10 minutes  → /api/cron/maintenance
-  beacon-backup.timer       daily 03:30 UTC   → pg_dump
+  beacon-backup.timer       daily 03:30       → pg_dump
 ```
 
 Only Caddy is exposed. PostgreSQL and the Node process listen on loopback.
@@ -74,13 +74,13 @@ retained for `LOCATION_RETENTION_DAYS` (90 by default).
 ```bash
 sudo apt update
 sudo apt full-upgrade -y
-sudo apt install -y git curl ca-certificates gnupg ufw nano
+sudo apt install -y git curl ca-certificates gnupg ufw nano jq
 ```
 
 ### Create the application user
 
 ```bash
-sudo useradd --system --home-dir /opt/beacon --shell /usr/sbin/nologin beacon
+sudo useradd --system --user-group --home-dir /opt/beacon --shell /usr/sbin/nologin beacon
 sudo mkdir -p /opt/beacon
 sudo chown beacon:beacon /opt/beacon
 ```
@@ -135,7 +135,13 @@ different path, edit `deploy/beacon.service` before installing it.
 sudo apt install -y postgresql postgresql-contrib
 sudo systemctl enable --now postgresql
 sudo systemctl status postgresql --no-pager
+psql --version
 ```
+
+Beacon needs PostgreSQL 15 or newer. Ubuntu 24.04 installs 16 and Debian 12
+installs 15. If you are migrating an existing Neon database, read
+[§13.3](#133-dump-the-neon-database) first: the dump must match the source
+server's major version.
 
 ### Create the database and role
 
@@ -143,10 +149,13 @@ Generate a URL-safe password first:
 
 ```bash
 DB_PASSWORD="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")"
+[ -n "$DB_PASSWORD" ] || { echo 'DB_PASSWORD is empty; run the generator again' >&2; exit 1; }
 echo "$DB_PASSWORD"
 ```
 
-Store it in your password manager. Then create the role and database:
+Store it in your password manager. Keep using the same shell for the next
+command, or re-export `DB_PASSWORD`; the SQL below interpolates it. Then create
+the role and database:
 
 ```bash
 sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
@@ -203,10 +212,14 @@ site configuration in [§8](#8-enable-https-with-caddy).
 ## 6. Install Beacon
 
 ```bash
-sudo -u beacon git clone https://github.com/KaveeshKrishna/beacon.git /opt/beacon
-sudo -u beacon git -C /opt/beacon log -1 --oneline
-sudo -u beacon bash -lc 'cd /opt/beacon && npm ci'
+sudo -u beacon -H git clone https://github.com/KaveeshKrishna/beacon.git /opt/beacon
+sudo -u beacon -H git -C /opt/beacon log -1 --oneline
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm ci'
 ```
+
+`-H` sets `HOME=/opt/beacon` for the command. Without it, `sudo -u` may leave
+`HOME` pointing at your own account, and npm fails with `EACCES` while writing
+its cache.
 
 `npm ci` uses the committed lockfile and runs the MapLibre worker copy step.
 If the clone fails because `/opt/beacon` is not empty, move the existing
@@ -235,7 +248,7 @@ node -e "console.log('CRON_SECRET=' + require('crypto').randomBytes(32).toString
 
 ```bash
 sudo -u beacon cp /opt/beacon/deploy/beacon.env.example /opt/beacon/.env.production
-sudo -u beacon nano /opt/beacon/.env.production
+sudo -u beacon -H nano /opt/beacon/.env.production
 sudo chown beacon:beacon /opt/beacon/.env.production
 sudo chmod 600 /opt/beacon/.env.production
 ```
@@ -260,6 +273,11 @@ Fill at least these values:
 Keep `ALLOW_SIGNUPS=true` for now. You will close it after creating your
 account.
 
+The example `NEXT_PUBLIC_APK_URL` points at
+`https://beacon.example.com/downloads/beacon.apk`. That file does not exist
+until you complete [§11](#11-android-apk-and-in-app-updates); either copy the
+APK there or change the URL to the GitHub release asset before building.
+
 > **Build-time values:** every `NEXT_PUBLIC_*` value is inlined during
 > `npm run build`. Changing one later requires a rebuild, not just a restart.
 > Server-only values (`DATABASE_URL`, secrets, `BEACON_ANDROID_*`) are read at
@@ -268,7 +286,7 @@ account.
 ### Apply migrations
 
 ```bash
-sudo -u beacon bash -lc 'cd /opt/beacon && npm run db:migrate'
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run db:migrate'
 ```
 
 `drizzle.config.ts` loads `.env.local`, then `.env.production`, then `.env`.
@@ -288,14 +306,14 @@ You should see 20 application tables plus Drizzle's journal table.
 ### Build
 
 ```bash
-sudo -u beacon bash -lc 'cd /opt/beacon && npm run build'
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run build'
 ```
 
 If the build is killed on a 1 GB host, add the swap from [§2](#optional-swap-for-a-1-gb-host)
 or run:
 
 ```bash
-sudo -u beacon bash -lc 'cd /opt/beacon && NODE_OPTIONS=--max-old-space-size=2048 npm run build'
+sudo -u beacon -H bash -lc 'cd /opt/beacon && NODE_OPTIONS=--max-old-space-size=2048 npm run build'
 ```
 
 The build must complete without a live database connection. The app connects
@@ -344,7 +362,7 @@ Install the site configuration:
 sudo cp /opt/beacon/deploy/Caddyfile /etc/caddy/Caddyfile
 sudo nano /etc/caddy/Caddyfile      # replace beacon.example.com
 sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl reload caddy
+sudo systemctl restart caddy
 sudo systemctl status caddy --no-pager
 ```
 
@@ -545,7 +563,7 @@ BEACON_ANDROID_UPDATE_MANIFEST_URL=https://api.github.com/repos/KaveeshKrishna/b
 Then rebuild, because `NEXT_PUBLIC_APK_URL` is a build-time value:
 
 ```bash
-sudo -u beacon bash -lc 'cd /opt/beacon && npm run build'
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run build'
 sudo systemctl restart beacon
 ```
 
@@ -704,6 +722,15 @@ you accept that outcome.
 
 ### 13.3 Dump the Neon database
 
+**Check the version first.** Run `select version();` against Neon. `pg_dump`
+must be the same or a newer major version than the server, and the target
+PostgreSQL should be the same or newer than the dump. Ubuntu 24.04 ships
+PostgreSQL 16; if Neon runs 17, install `postgresql-17` and
+`postgresql-client-17` from the
+[PGDG repository](https://www.postgresql.org/download/linux/ubuntu/) before
+dumping, or run a version-17 `pg_dump` on another machine. Restoring a
+version-17 dump into a version-16 server is not supported.
+
 Use the **direct** (non-pooler) Neon connection string. If the project has
 exceeded its quota, connections may fail; restore from an existing dump or
 temporarily raise the plan to take one.
@@ -719,9 +746,11 @@ Do not include `--clean`; you are restoring into an empty database.
 
 ### 13.4 Restore into the VPS database
 
-On the VPS, after PostgreSQL and the `beacon` role exist:
+On the VPS, after PostgreSQL and the `beacon` role exist. Stop Beacon first; an
+open connection would make `dropdb` fail:
 
 ```bash
+sudo systemctl stop beacon
 sudo -u postgres dropdb --if-exists beacon
 sudo -u postgres createdb -O beacon beacon
 
@@ -740,15 +769,15 @@ freshly created database should finish without them.
 Run the migrations once to confirm the schema journal is current:
 
 ```bash
-sudo -u beacon bash -lc 'cd /opt/beacon && npm run db:migrate'
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run db:migrate'
 ```
 
-Then verify:
+Then verify as the database superuser and start Beacon:
 
 ```bash
-PGPASSWORD="$DB_PASSWORD" psql \
-  "postgresql://beacon@127.0.0.1:5432/beacon?sslmode=disable" \
+sudo -u postgres psql -d beacon \
   -c "select count(*) from users; select count(*) from devices; select count(*) from locations;"
+sudo systemctl start beacon
 ```
 
 ### 13.5 Cut over
@@ -756,7 +785,7 @@ PGPASSWORD="$DB_PASSWORD" psql \
 1. Stop the Vercel deployment or disable its cron so two servers cannot write
    to different databases.
 2. Point DNS at the VPS (if keeping the same hostname).
-3. Start Beacon on the VPS.
+3. Confirm Beacon is running (`systemctl status beacon --no-pager`).
 4. Confirm `/api/health`, sign in, and check a device's last location.
 5. Confirm `/api/app/update` still returns the intended APK.
 6. Keep the Neon project and the Vercel deployment read-only for a few days as
@@ -789,11 +818,12 @@ sudo systemctl start beacon-backup.service
 sudo systemctl stop beacon
 
 # 3. Update the code.
-sudo -u beacon git -C /opt/beacon pull --ff-only
-sudo -u beacon git -C /opt/beacon log -1 --oneline
+sudo -u beacon -H git -C /opt/beacon pull --ff-only
+sudo -u beacon -H git -C /opt/beacon log -1 --oneline
 
-# 4. Install, migrate, build.
-sudo -u beacon bash -lc 'cd /opt/beacon && npm ci && npm run db:migrate && npm run build'
+# 4. Install, build, then migrate. Building first means a failed build leaves
+#    the database untouched and the previous schema intact.
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm ci && npm run build && npm run db:migrate'
 
 # 5. Start and verify.
 sudo systemctl start beacon
@@ -809,8 +839,8 @@ backup or fix the migration first.
 
 ```bash
 sudo systemctl stop beacon
-sudo -u beacon git -C /opt/beacon checkout <previous-commit>
-sudo -u beacon bash -lc 'cd /opt/beacon && npm ci && npm run build'
+sudo -u beacon -H git -C /opt/beacon checkout <previous-commit>
+sudo -u beacon -H bash -lc 'cd /opt/beacon && npm ci && npm run build'
 sudo systemctl start beacon
 ```
 
@@ -834,7 +864,7 @@ database backup. Do not point old code at a schema it does not understand.
 | `npm run db:migrate` cannot find `DATABASE_URL` | `.env.production` missing or unreadable | `ls -l /opt/beacon/.env.production`; run as `beacon`; check `drizzle.config.ts` |
 | Build killed with `Killed` or out of memory | 1 GB host without swap | Add swap or set `NODE_OPTIONS=--max-old-space-size=2048` |
 | `EACCES` writing `.next` | Files owned by the wrong user | `sudo chown -R beacon:beacon /opt/beacon` |
-| Maintenance returns `503` | `CRON_SECRET` unset | Set it in `.env.production`; restart the timer service |
+| Maintenance returns `503` | `CRON_SECRET` unset | Set it in `.env.production` and restart Beacon so the route reloads it |
 | Maintenance returns `401` | Scheduler secret mismatch | Update `/opt/beacon/.env.production`; rerun the service |
 | Email never arrives | No provider, unverified domain, or wrong key | Check **Settings → Email delivery**, `email_logs`, and `journalctl -u beacon` |
 | `/api/app/update` returns `enabled:false` | No update source configured, or the manifest/assets failed to parse | Set `BEACON_ANDROID_UPDATE_MANIFEST_URL` or the explicit triple; confirm `beacon.apk` and `beacon.apk.sha256` |

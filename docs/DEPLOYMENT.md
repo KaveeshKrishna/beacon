@@ -5,6 +5,10 @@ VPS with systemd, Caddy, and a local PostgreSQL server, use
 [VPS.md](VPS.md) instead. Both paths run the same application and database
 schema.
 
+> **Shared section:** [§5](#5-build-and-publish-the-android-app) (building,
+> signing, and releasing the Android app) applies to both layouts. The rest of
+> this document is Vercel-specific.
+
 The reference managed stack is **Vercel Hobby + Neon Free + OpenFreeMap**, with
 optional Relay/Resend for email. Server-side FCM plumbing exists, but the
 Android client does not register for push in `v0.1.9`.

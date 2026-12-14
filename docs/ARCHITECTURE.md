@@ -16,7 +16,7 @@ Beacon is three cooperating systems: a Next.js application, a PostgreSQL databas
 ┌───────────────▼─────────────────────────────────────────────┐
 │ Next.js 15 on a VPS (systemd) or Vercel                     │
 │                                                             │
-│  middleware.ts       per-request CSP nonce, security headers│
+│  middleware.ts       per-request CSP nonce, security headers │
 │  app/                landing, security, privacy, terms      │
 │  app/(auth)          login, signup, reset, MFA              │
 │  app/app             dashboard, devices, settings, activity │

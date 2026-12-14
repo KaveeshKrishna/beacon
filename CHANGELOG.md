@@ -25,8 +25,9 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ### Verification
 
-- Web: `npm run typecheck`, `npm run lint`, `npm test` (70 tests across 10 files), and `npm run build` pass with Next.js 15.5.29.
-- Not run: a live query through the standard PostgreSQL driver. No local PostgreSQL server was available in the development environment; the driver path is covered by typecheck and the production build, and by the VPS checklist in [docs/VPS.md](docs/VPS.md#16-verification-checklist).
+- Web: `npm run typecheck`, `npm run lint`, `npm test` (70 tests across 10 files), and `npm run build` pass with Next.js 15.5.29. `npm audit` reports no vulnerabilities.
+- Database: the full migration chain applied to an empty PostgreSQL 17 server, and the standard `postgres.js` driver connected as a non-superuser role and queried the resulting schema (20 tables). This exercises `DATABASE_DRIVER=postgres`, `.env` loading in `drizzle.config.ts`, and `sslmode=disable` on loopback.
+- Not run: a full browser session against a VPS, Caddy certificate issuance, and the `pg_dump`/`pg_restore` migration steps against a real Neon dump. The checklist in [docs/VPS.md §16](docs/VPS.md#16-verification-checklist) covers those on the target host.
 
 ---
 

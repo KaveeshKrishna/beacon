@@ -10,12 +10,13 @@ Transitive dependencies are not enumerated here; their licenses are available in
 
 | Package | Version | License |
 | --- | --- | --- |
-| `next` | 15.5.28 | MIT |
+| `next` | 15.5.29 | MIT |
 | `react`, `react-dom` | 19.1.1 | MIT |
 | `@neondatabase/serverless` | 1.2.0 | MIT |
+| `postgres` | 3.4.11 | Unlicense |
 | `drizzle-orm` | 0.45.4 | Apache-2.0 |
 | `hash-wasm` | 4.12.0 | MIT |
-| `zod` | 3.25.76 | MIT |
+| `zod` | 4.6.7 | MIT |
 | `qrcode` | 1.5.4 | MIT |
 | `maplibre-gl` | 6.15.0 | BSD-3-Clause |
 | `lucide-react` | 1.61.0 | ISC |
@@ -36,8 +37,8 @@ Transitive dependencies are not enumerated here; their licenses are available in
 | `typescript` | 5.9.3 | Apache-2.0 |
 | `drizzle-kit` | 0.31.11 | MIT |
 | `tailwindcss`, `@tailwindcss/postcss` | 4.3.3 | MIT |
-| `eslint`, `eslint-config-next` | 9.39.2 / 15.5.28 | MIT |
-| `vitest` | 3.2.4 | MIT |
+| `eslint`, `eslint-config-next` | 9.39.2 / 15.5.29 | MIT |
+| `vitest` | 5.0.5 | MIT |
 | `tsx` | 4.23.15 | MIT |
 | `sharp` | 0.35.5 | Apache-2.0 |
 | `dotenv` | 18.0.9 | BSD-2-Clause |

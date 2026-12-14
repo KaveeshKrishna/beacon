@@ -21,7 +21,7 @@ By contributing, you agree that your contribution is licensed under **AGPL-3.0-o
 ### Requirements
 
 - Node.js 22+ and npm 10+
-- PostgreSQL with TLS (Neon Free is the reference), or a local Postgres for development
+- PostgreSQL 15+ — local for development, or Neon/managed/self-hosted for production
 - JDK 17 and Android SDK 36 for the app
 
 ### Web

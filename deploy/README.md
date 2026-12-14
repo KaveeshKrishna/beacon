@@ -6,7 +6,8 @@ These files are used by [docs/VPS.md](../docs/VPS.md). They assume:
 - the application at `/opt/beacon`, owned by the `beacon` user
 - PostgreSQL on `127.0.0.1:5432`
 - Caddy terminating TLS on ports 80/443
-- Node.js 22 from the distribution or NodeSource, with `npm` at `/usr/bin/npm`
+- Node.js 22 from NodeSource (the distribution package is too old), with `npm`
+  at `/usr/bin/npm`
 
 | File | Installed as |
 | --- | --- |
