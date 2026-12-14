@@ -14,10 +14,19 @@ Because Beacon handles location data and device control, security-relevant chang
 - Deployment templates in [`deploy/`](deploy/): the application unit (`beacon.service`), 10-minute maintenance timer, daily backup timer, Caddyfile with TLS and forwarded-header rewriting, and a production environment example.
 - `DATABASE_DRIVER` (`postgres` or `neon`) and `DATABASE_POOL_MAX` configuration. A `*.neon.tech` URL still selects Neon's HTTP driver; other URLs default to the standard PostgreSQL wire protocol via `postgres.js`.
 
+### Security
+
+- **Next.js 15.5.29.** Replaces 15.5.28 to fix three advisories that matter for self-hosting: an SVG rejection bypass in the image optimizer, HttpOnly cookie exposure through an internal response header on Edge runtime routes, and cross-client response injection when forwarding fetched responses. `npm audit` reports zero vulnerabilities after the dependency refresh.
+
 ### Documentation
 
 - Registration and privacy copy now describe both VPS and Vercel hosting.
 - Architecture, operations, deployment, security, threat-model, limitation, email, and API docs describe local PostgreSQL and systemd timers where they previously assumed Vercel + Neon.
+
+### Verification
+
+- Web: `npm run typecheck`, `npm run lint`, `npm test` (70 tests across 10 files), and `npm run build` pass with Next.js 15.5.29.
+- Not run: a live query through the standard PostgreSQL driver. No local PostgreSQL server was available in the development environment; the driver path is covered by typecheck and the production build, and by the VPS checklist in [docs/VPS.md](docs/VPS.md#16-verification-checklist).
 
 ---
 
