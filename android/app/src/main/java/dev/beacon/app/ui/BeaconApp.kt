@@ -1819,11 +1819,6 @@ private fun LostStatusScreen(
                 InfoRow("Server", maskedHost(state.serverUrl))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
                 InfoRow("Push wakeups", if (state.fcmActive) "Active (FCM)" else "Fallback poll")
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 15.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-                )
-                InfoRow("Check-in", motionSummaryLabel(state))
             }
         }
         Spacer(Modifier.height(20.dp))

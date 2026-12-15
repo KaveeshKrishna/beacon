@@ -1303,14 +1303,14 @@ private fun rememberLiveOrigin(
     }
 
     val now = System.currentTimeMillis()
-    val liveFresh = liveOrigin?.let { fix ->
+    val validLive = liveOrigin?.takeIf { fix ->
         fix.updatedAtMs != null && now - fix.updatedAtMs <= ORIGIN_MAX_AGE_MS
-    } == true
+    }
     val initialFresh = initialLatitude != null &&
         initialLongitude != null &&
         (initialUpdatedAtMs == null || now - initialUpdatedAtMs <= ORIGIN_MAX_AGE_MS)
     val origin = when {
-        liveFresh -> liveOrigin!!
+        validLive != null -> validLive
         initialFresh -> OriginFix(initialLatitude, initialLongitude, initialAccuracyM, initialUpdatedAtMs)
         else -> OriginFix(null, null, null, null)
     }
@@ -1353,7 +1353,10 @@ private fun rememberLiveOrigin(
                     val client = LocationServices.getFusedLocationProviderClient(context)
                     fusedClient = client
                     client.lastLocation.addOnSuccessListener { cached ->
-                        if (cached != null && System.currentTimeMillis() - cached.time <= 5 * 60_000L) {
+                        if (liveOrigin == null &&
+                            cached != null &&
+                            System.currentTimeMillis() - cached.time in 0..5 * 60_000L
+                        ) {
                             acceptLocation(cached)
                         }
                     }

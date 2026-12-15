@@ -88,7 +88,7 @@ class SyncEngine(
                 prefs.recordStationaryFix(
                     latitude = point.latitude,
                     longitude = point.longitude,
-                    speedMps = point.speedMps,
+                    speedMps = point.speedMps?.toFloat(),
                     recordedAtMs = point.recordedAt,
                     accuracyM = point.accuracyM,
                 )
