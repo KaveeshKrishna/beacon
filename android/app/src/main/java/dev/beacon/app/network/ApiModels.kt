@@ -11,6 +11,14 @@ data class PairResponse(
     val reconnected: Boolean,
 )
 
+data class CadenceReport(
+    val effectiveIntervalMinutes: Int,
+    val cadenceMode: String,
+    val insideGeofence: Boolean,
+    val insideGeofenceName: String?,
+    val motionState: String,
+)
+
 data class DeviceConfig(
     val trackingProfile: String,
     val lostMode: Boolean,
@@ -95,6 +103,8 @@ data class LinkedDevice(
     val model: String,
     val status: String,
     val presence: String,
+    val staleAfterMinutes: Int? = null,
+    val expectedIntervalMinutes: Int? = null,
     val batteryLevel: Int?,
     val isCharging: Boolean?,
     val lastSeenAt: Long?,

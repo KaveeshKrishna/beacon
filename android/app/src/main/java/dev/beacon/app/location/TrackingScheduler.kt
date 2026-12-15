@@ -2,8 +2,10 @@ package dev.beacon.app.location
 
 import android.content.Context
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -20,6 +22,7 @@ object TrackingScheduler {
     private const val PERIODIC_WORK = "beacon.periodic-sync"
     private const val INITIAL_WORK = "beacon.initial-sync"
     private const val URGENT_WORK = "beacon.urgent-sync"
+    private const val URGENT_CMD_WORK = "beacon.urgent-cmd-sync"
     private const val FENCE_CHECK_WORK = "beacon.fence-check"
     private const val CONTROL_WORK = "beacon.control-poll"
     private const val BALANCED_CONTROL_MINUTES = 30L
@@ -162,16 +165,44 @@ object TrackingScheduler {
         )
     }
 
-    fun syncUrgent(context: Context) {
-        val request = OneTimeWorkRequestBuilder<BeaconWorker>()
+    fun syncUrgent(
+        context: Context,
+        commandOnly: Boolean = false,
+        requireNetwork: Boolean = false,
+    ) {
+        val builder = OneTimeWorkRequestBuilder<BeaconWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-            .build()
+        if (commandOnly) {
+            builder.setInputData(workDataOf(BeaconWorker.KEY_COMMAND_ONLY to true))
+        }
+        if (requireNetwork) {
+            builder.setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+        }
+        val workName = if (commandOnly) URGENT_CMD_WORK else URGENT_WORK
         WorkManager.getInstance(context).enqueueUniqueWork(
-            URGENT_WORK,
+            workName,
             ExistingWorkPolicy.REPLACE,
-            request,
+            builder.build(),
         )
+    }
+
+    fun onMotionResumed(context: Context, prefs: AppPreferences) {
+        if (prefs.pairing() == null || prefs.authRevoked) return
+        if (shouldRunForegroundService(prefs)) {
+            try {
+                TrackingService.wakeFromMotion(context)
+            } catch (_: Exception) {
+                scheduleFallbackWorkers(context, prefs)
+                syncUrgent(context)
+            }
+        } else {
+            scheduleFromPreferences(context, prefs)
+        }
     }
 
     fun verifyFenceSoon(
@@ -197,6 +228,7 @@ object TrackingScheduler {
         work.cancelUniqueWork(PERIODIC_WORK)
         work.cancelUniqueWork(INITIAL_WORK)
         work.cancelUniqueWork(URGENT_WORK)
+        work.cancelUniqueWork(URGENT_CMD_WORK)
         work.cancelUniqueWork(FENCE_CHECK_WORK)
         cancelControl(context, AppPreferences(context))
         GeofenceMonitor.clear(context)

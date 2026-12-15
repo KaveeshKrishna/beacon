@@ -79,7 +79,7 @@ Each run:
 4. Deletes email logs older than 90 days, geofence events older than 180 days, and audit logs older than `AUDIT_RETENTION_DAYS`.
 5. Marks `pending` and `delivered` commands past `expires_at` as `expired`.
 6. Retries geofence emails whose `notified_at` is still null in the last 24 hours, at most 50 per run. Each row is claimed before sending, so overlapping runs do not duplicate an alert.
-7. Evaluates offline devices and sends at most one alert per device per 24 hours.
+7. Evaluates offline devices using each device's cadence-aware threshold (`offlineAlertMode`: `auto` scales dynamically to `max(configured, expectedInterval * 2 + 15)` min so 60-minute inside-geofence schedules do not trigger false alerts; `fixed` uses the configured delay strictly) and sends at most one alert per device per 24 hours.
 
 On a **VPS**, `beacon-maintenance.timer` runs every 10 minutes. On **Vercel**,
 `vercel.json` schedules one run per day at 03:00 UTC and Hobby accounts cannot

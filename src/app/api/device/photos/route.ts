@@ -16,6 +16,7 @@ import { authenticateDevice } from "@/lib/auth/device";
 import { encryptBuffer } from "@/lib/crypto";
 import { sanitizeJpeg } from "@/lib/images";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
 import { requestContext } from "@/lib/request";
 import { photoUploadSchema } from "@/lib/validation";
 
@@ -157,6 +158,8 @@ export async function POST(request: NextRequest) {
       userAgent: ctx.userAgent,
       metadata: { photoId: photo.id, byteSize: photoData.data.length },
     });
+
+    publishUserEvent(device.userId, { kind: "photo", deviceId: device.id });
 
     return ok({ photoId: photo.id });
   } catch (error) {

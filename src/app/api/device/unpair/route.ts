@@ -13,6 +13,7 @@ import {
 import { audit } from "@/lib/audit";
 import { authenticateDevice } from "@/lib/auth/device";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
 import { requestContext } from "@/lib/request";
 
 export const runtime = "nodejs";
@@ -66,6 +67,8 @@ export async function POST(request: NextRequest) {
       userAgent: ctx.userAgent,
       metadata: { selfService: true },
     });
+
+    publishUserEvent(device.userId, { kind: "device", deviceId: device.id });
 
     return ok({ revoked: true });
   } catch (error) {

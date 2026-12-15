@@ -109,11 +109,18 @@ class BeaconApplication : Application() {
             override fun onAvailable(network: Network) {
                 val prefs = container.prefs
                 if (prefs.pairing() == null || prefs.authRevoked) return
+                val hasPendingQueue = runCatching { container.queue.count() > 0 }.getOrDefault(false)
+                val hasPendingCommands = !prefs.pendingCommandsJson.isNullOrBlank()
+                if (!hasPendingQueue && !hasPendingCommands) return
                 val now = System.currentTimeMillis()
                 val previous = lastNetworkFlush.get()
                 if (now - previous < NETWORK_FLUSH_GAP_MS) return
                 if (!lastNetworkFlush.compareAndSet(previous, now)) return
-                TrackingScheduler.syncSoon(this@BeaconApplication)
+                TrackingScheduler.syncUrgent(
+                    this@BeaconApplication,
+                    commandOnly = !hasPendingQueue,
+                    requireNetwork = false,
+                )
             }
 
             override fun onCapabilitiesChanged(
@@ -215,6 +222,8 @@ class AppContainer(context: Context) {
             outsideGeofenceMinutes = prefs.outsideGeofenceMinutes,
             instantFenceAlerts = prefs.instantFenceAlerts,
             effectiveIntervalMinutes = prefs.effectiveIntervalMinutes(),
+            activeIntervalMinutes = prefs.activeIntervalMinutes(),
+            motionState = prefs.motionStateLabel(),
             geofences = prefs.geofences,
             insideGeofenceName = prefs.insideGeofenceName,
             allowScreenshots = prefs.allowScreenshots,

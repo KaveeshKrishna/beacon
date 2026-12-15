@@ -86,9 +86,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import dev.beacon.app.core.GeofenceMath
 import dev.beacon.app.location.CompassMath
+import dev.beacon.app.location.GeofenceMonitor
 import dev.beacon.app.network.LinkedDevice
 import dev.beacon.app.network.LinkedDeviceLocation
 import dev.beacon.app.ui.components.BeaconButton
@@ -114,7 +122,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val LOCATION_STALE_MS = 10 * 60_000L
+private const val ORIGIN_MAX_AGE_MS = 10 * 60_000L
+private const val ORIGIN_GPS_DOMINANCE_MS = 180_000L
 private const val RECOVERY_CONFIRM_WORD = "RESET"
 
 /**
@@ -284,10 +293,19 @@ fun AccountScreen(
     onRecover: (String) -> Unit,
     onDismissRecovery: () -> Unit,
     onDismissError: () -> Unit,
+    onOriginUpdated: (Double, Double, Double?) -> Unit = { _, _, _ -> },
 ) {
     val directionDevice = account.directionDeviceId?.let { id ->
         account.devices.firstOrNull { it.id == id }
     }
+    val liveOrigin = rememberLiveOrigin(
+        initialLatitude = account.originLatitude,
+        initialLongitude = account.originLongitude,
+        initialAccuracyM = account.originAccuracyM,
+        initialUpdatedAtMs = account.originUpdatedAtMs,
+        highAccuracy = directionDevice != null,
+        onOriginUpdated = onOriginUpdated,
+    )
 
     Column(
         modifier = Modifier
@@ -371,9 +389,9 @@ fun AccountScreen(
             Spacer(Modifier.height(14.dp))
             DirectionView(
                 device = directionDevice,
-                originLatitude = account.originLatitude,
-                originLongitude = account.originLongitude,
-                originAccuracyM = account.originAccuracyM,
+                originLatitude = liveOrigin.latitude,
+                originLongitude = liveOrigin.longitude,
+                originAccuracyM = liveOrigin.accuracyM,
                 onBack = onCloseDirection,
                 onRefresh = onRefresh,
                 onRequestLocation = onRequestLocation,
@@ -422,8 +440,8 @@ fun AccountScreen(
                         DeviceCard(
                             device = device,
                             isCurrent = device.id == account.currentDeviceId,
-                            originLatitude = account.originLatitude,
-                            originLongitude = account.originLongitude,
+                            originLatitude = liveOrigin.latitude,
+                            originLongitude = liveOrigin.longitude,
                             onOpenDirection = { onSelectDirection(device.id) },
                         )
                         Spacer(Modifier.height(9.dp))
@@ -499,8 +517,7 @@ private fun DeviceCard(
     } else {
         null
     }
-    val stale = location != null &&
-        System.currentTimeMillis() - location.recordedAt > LOCATION_STALE_MS
+    val stale = isLocationStale(device, location)
     val presenceColor = when (device.presence) {
         "online" -> Positive
         "stale" -> Warning
@@ -631,7 +648,9 @@ private fun DeviceCard(
                         if (device.presence == "offline") {
                             "This device has not checked in recently, so the location may be out of date."
                         } else {
-                            "The last location is more than ten minutes old."
+                            device.expectedIntervalMinutes?.let {
+                                "The last location is older than the $it-minute check-in window."
+                            } ?: "This location may be out of date."
                         },
                     )
                 }
@@ -688,14 +707,9 @@ private fun DirectionView(
         }
     }
 
-    val liveOrigin = rememberLiveOrigin(
-        initialLatitude = originLatitude,
-        initialLongitude = originLongitude,
-        initialAccuracyM = originAccuracyM,
-    )
-    val myLat = liveOrigin.latitude
-    val myLon = liveOrigin.longitude
-    val myAcc = liveOrigin.accuracyM
+    val myLat = originLatitude
+    val myLon = originLongitude
+    val myAcc = originAccuracyM
 
     val distance = if (
         location != null &&
@@ -870,7 +884,7 @@ private fun DirectionView(
         }
     }
 
-    if (location != null && System.currentTimeMillis() - location.recordedAt > LOCATION_STALE_MS) {
+    if (isLocationStale(device, location)) {
         Spacer(Modifier.height(10.dp))
         WarningBanner(
             "This location is not live. Follow the arrow for the last known position only, and use Maps for the final approach.",
@@ -1264,6 +1278,7 @@ private data class OriginFix(
     val latitude: Double?,
     val longitude: Double?,
     val accuracyM: Double?,
+    val updatedAtMs: Long? = null,
 )
 
 @SuppressLint("MissingPermission")
@@ -1272,68 +1287,162 @@ private fun rememberLiveOrigin(
     initialLatitude: Double?,
     initialLongitude: Double?,
     initialAccuracyM: Double?,
+    initialUpdatedAtMs: Long? = null,
+    highAccuracy: Boolean = false,
+    onOriginUpdated: (Double, Double, Double?) -> Unit = { _, _, _ -> },
 ): OriginFix {
     val context = LocalContext.current
     var liveOrigin by remember { mutableStateOf<OriginFix?>(null) }
-    val origin = liveOrigin ?: OriginFix(initialLatitude, initialLongitude, initialAccuracyM)
+    var permissionKey by remember {
+        mutableStateOf(hasForegroundLocationPermission(context))
+    }
 
-    LifecycleStartEffect(Unit) {
-        val fine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        val manager = context.getSystemService(LocationManager::class.java)
-        if ((!fine && !coarse) || manager == null) {
+    LifecycleResumeEffect(Unit) {
+        permissionKey = hasForegroundLocationPermission(context)
+        onPauseOrDispose { }
+    }
+
+    val now = System.currentTimeMillis()
+    val liveFresh = liveOrigin?.let { fix ->
+        fix.updatedAtMs != null && now - fix.updatedAtMs <= ORIGIN_MAX_AGE_MS
+    } == true
+    val initialFresh = initialLatitude != null &&
+        initialLongitude != null &&
+        (initialUpdatedAtMs == null || now - initialUpdatedAtMs <= ORIGIN_MAX_AGE_MS)
+    val origin = when {
+        liveFresh -> liveOrigin!!
+        initialFresh -> OriginFix(initialLatitude, initialLongitude, initialAccuracyM, initialUpdatedAtMs)
+        else -> OriginFix(null, null, null, null)
+    }
+
+    LifecycleStartEffect(permissionKey, highAccuracy) {
+        if (!permissionKey) {
             onStopOrDispose { }
         } else {
             var lastGpsTime = 0L
             var lastGpsAcc = Float.MAX_VALUE
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    val now = System.currentTimeMillis()
-                    val acc = if (location.hasAccuracy()) location.accuracy else 2_000f
-                    if (location.provider == LocationManager.GPS_PROVIDER) {
-                        lastGpsTime = now
-                        lastGpsAcc = acc
-                    } else if (now - lastGpsTime < 30_000L && lastGpsAcc <= 45f && acc > lastGpsAcc * 1.5f) {
-                        return
+            fun acceptLocation(location: Location) {
+                val fixTime = System.currentTimeMillis()
+                val acc = if (location.hasAccuracy()) location.accuracy else 2_000f
+                if (location.provider == LocationManager.GPS_PROVIDER) {
+                    lastGpsTime = fixTime
+                    lastGpsAcc = acc
+                } else if (
+                    fixTime - lastGpsTime <= ORIGIN_GPS_DOMINANCE_MS &&
+                    lastGpsAcc <= 45f &&
+                    acc > lastGpsAcc * 1.5f
+                ) {
+                    return
+                }
+                liveOrigin = OriginFix(
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    accuracyM = acc.toDouble(),
+                    updatedAtMs = fixTime,
+                )
+                onOriginUpdated(location.latitude, location.longitude, acc.toDouble())
+            }
+
+            var fusedClient: FusedLocationProviderClient? = null
+            var fusedCallback: LocationCallback? = null
+            val manager = context.getSystemService(LocationManager::class.java)
+            var lmListener: LocationListener? = null
+
+            if (GeofenceMonitor.isPlayServicesAvailable(context)) {
+                try {
+                    val client = LocationServices.getFusedLocationProviderClient(context)
+                    fusedClient = client
+                    client.lastLocation.addOnSuccessListener { cached ->
+                        if (cached != null && System.currentTimeMillis() - cached.time <= 5 * 60_000L) {
+                            acceptLocation(cached)
+                        }
                     }
-                    liveOrigin = OriginFix(
-                        latitude = location.latitude,
-                        longitude = location.longitude,
-                        accuracyM = acc.toDouble(),
+                    val req = LocationRequest.Builder(
+                        if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        if (highAccuracy) 3_000L else 12_000L,
                     )
-                }
-
-                override fun onProviderEnabled(provider: String) = Unit
-                override fun onProviderDisabled(provider: String) = Unit
-
-                @Suppress("OVERRIDE_DEPRECATION")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-            }
-            for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                try {
-                    if (manager.isProviderEnabled(provider)) {
-                        manager.requestLocationUpdates(provider, 3_000L, 1f, listener, Looper.getMainLooper())
+                        .setMinUpdateIntervalMillis(if (highAccuracy) 2_000L else 6_000L)
+                        .setMinUpdateDistanceMeters(if (highAccuracy) 2f else 20f)
+                        .build()
+                    val callback = object : LocationCallback() {
+                        override fun onLocationResult(result: LocationResult) {
+                            result.lastLocation?.let { acceptLocation(it) }
+                        }
                     }
+                    fusedCallback = callback
+                    client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                 } catch (_: Exception) {
-                    // Ignore missing provider or permission edge cases.
+                    // Fall back to LocationManager listeners below.
                 }
             }
+
+            if (manager != null && (highAccuracy || fusedCallback == null)) {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        acceptLocation(location)
+                    }
+
+                    override fun onProviderEnabled(provider: String) = Unit
+                    override fun onProviderDisabled(provider: String) = Unit
+
+                    @Suppress("OVERRIDE_DEPRECATION")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                }
+                lmListener = listener
+                val providers = if (highAccuracy) {
+                    listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                } else {
+                    listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                }
+                for (provider in providers) {
+                    try {
+                        if (manager.isProviderEnabled(provider)) {
+                            manager.requestLocationUpdates(
+                                provider,
+                                if (highAccuracy) 3_000L else 12_000L,
+                                if (highAccuracy) 2f else 20f,
+                                listener,
+                                Looper.getMainLooper(),
+                            )
+                        }
+                    } catch (_: Exception) {
+                        // Ignore missing provider or permission edge cases.
+                    }
+                }
+            }
+
             onStopOrDispose {
-                try {
-                    manager.removeUpdates(listener)
-                } catch (_: Exception) {
-                    // Already removed.
+                val client = fusedClient
+                val cb = fusedCallback
+                if (client != null && cb != null) {
+                    try {
+                        client.removeLocationUpdates(cb)
+                    } catch (_: Exception) {
+                        // Already removed.
+                    }
+                }
+                val listener = lmListener
+                if (manager != null && listener != null) {
+                    try {
+                        manager.removeUpdates(listener)
+                    } catch (_: Exception) {
+                        // Already removed.
+                    }
                 }
             }
         }
     }
     return origin
+}
+
+private fun hasForegroundLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+private fun isLocationStale(device: LinkedDevice, location: LinkedDeviceLocation?): Boolean {
+    if (location == null) return false
+    val staleMs = (device.staleAfterMinutes ?: 12).coerceAtLeast(1) * 60_000L
+    return System.currentTimeMillis() - location.recordedAt > staleMs
 }
 
 /**
@@ -1504,7 +1613,7 @@ private fun locationSummary(
     if (distance == null || bearing == null) {
         return "Last known location available"
     }
-    return "${distanceLabel(distance)} away  ·  ${cardinal(bearing)}"
+    return "${distanceLabel(distance)} straight-line  ·  ${cardinal(bearing)}"
 }
 
 private fun distanceLabel(meters: Double): String = when {

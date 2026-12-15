@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, desc, eq, gt, gte, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
   commands,
+  devicePhotos,
   devices,
   geofences,
   locations,
@@ -14,8 +15,14 @@ import {
   type LocationRow,
 } from "@/db/schema";
 import { LOCATION_RANGE_HOURS, type LocationRange } from "@/lib/constants";
-import { deviceStatus } from "@/lib/format";
 import { isUuid } from "@/lib/ids";
+import {
+  deviceStatus,
+  resolvePresenceWindows,
+  type CadenceMode,
+  type MotionState,
+  type OfflineAlertMode,
+} from "@/lib/presence";
 export type LocationDto = {
   id: number;
   recordedAt: string;
@@ -49,11 +56,20 @@ export type DeviceSummary = {
   networkType: string | null;
   simState: string | null;
   fallbackSmsConfigured: boolean;
+  pushEnabled: boolean;
   lostModeAt: string | null;
   pairedAt: string;
   lastSeenAt: string | null;
   lastLocationAt: string | null;
   offlineAlertMinutes: number;
+  offlineAlertMode: OfflineAlertMode;
+  effectiveOfflineAlertMinutes: number;
+  expectedIntervalMinutes: number | null;
+  onlineWindowMinutes: number;
+  cadenceMode: CadenceMode | null;
+  insideGeofence: boolean | null;
+  insideGeofenceName: string | null;
+  motionState: MotionState | null;
   lastLocation: LocationDto | null;
 };
 
@@ -105,6 +121,7 @@ export function toDeviceSummary(
   device: Device,
   lastLocation: LocationRow | null,
 ): DeviceSummary {
+  const windows = resolvePresenceWindows(device.config);
   return {
     id: device.id,
     name: device.name,
@@ -113,18 +130,27 @@ export function toDeviceSummary(
     androidVersion: device.androidVersion,
     appVersion: device.appVersion,
     status: device.status === "lost" ? "lost" : "active",
-    presence: deviceStatus(device.lastSeenAt),
+    presence: deviceStatus(device.lastSeenAt, device.config),
     trackingProfile: device.trackingProfile,
     batteryLevel: device.batteryLevel,
     isCharging: device.isCharging,
     networkType: device.networkType,
     simState: device.simState,
     fallbackSmsConfigured: Boolean(device.fallbackSmsEnc),
+    pushEnabled: Boolean(device.fcmTokenEnc),
     lostModeAt: device.lostModeAt?.toISOString() ?? null,
     pairedAt: device.pairedAt.toISOString(),
     lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
     lastLocationAt: device.lastLocationAt?.toISOString() ?? null,
-    offlineAlertMinutes: device.config?.offlineAlertMinutes ?? 45,
+    offlineAlertMinutes: windows.configuredAlertMinutes,
+    offlineAlertMode: windows.offlineAlertMode,
+    effectiveOfflineAlertMinutes: windows.effectiveOfflineAlertMinutes,
+    expectedIntervalMinutes: windows.expectedIntervalMinutes,
+    onlineWindowMinutes: windows.onlineWindowMinutes,
+    cadenceMode: windows.cadenceMode,
+    insideGeofence: windows.insideGeofence,
+    insideGeofenceName: windows.insideGeofenceName,
+    motionState: windows.motionState,
     lastLocation: lastLocation ? toLocationDto(lastLocation) : null,
   };
 }
@@ -194,7 +220,7 @@ export async function listReconnectCandidates(
     model: device.model,
     androidVersion: device.androidVersion,
     appVersion: device.appVersion,
-    presence: deviceStatus(device.lastSeenAt),
+    presence: deviceStatus(device.lastSeenAt, device.config),
     batteryLevel: device.batteryLevel,
     isCharging: device.isCharging,
     lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
@@ -316,7 +342,7 @@ export function toCommandDto(row: Command): CommandDto {
 
 export async function getRecentCommands(
   deviceId: string,
-  limit = 12,
+  limit = 20,
 ): Promise<CommandDto[]> {
   const rows = await db()
     .select()
@@ -325,6 +351,14 @@ export async function getRecentCommands(
     .orderBy(desc(commands.createdAt))
     .limit(limit);
   return rows.map(toCommandDto);
+}
+
+export async function getDevicePhotoCount(deviceId: string): Promise<number> {
+  const rows = await db()
+    .select({ count: sql<number>`count(*)::int` })
+    .from(devicePhotos)
+    .where(eq(devicePhotos.deviceId, deviceId));
+  return rows[0]?.count ?? 0;
 }
 
 export async function getDeviceSnapshot(
@@ -337,15 +371,17 @@ export async function getDeviceSnapshot(
   points: LocationDto[];
   geofences: GeofenceDto[];
   commands: CommandDto[];
+  photosCount: number;
 } | null> {
   const device = await getDeviceForUser(userId, deviceId);
   if (!device) return null;
 
-  const [latest, points, fences, recentCommands] = await Promise.all([
+  const [latest, points, fences, recentCommands, photosCount] = await Promise.all([
     getLatestLocation(device.id),
     getLocationsForRange(device.id, range, 1500),
     getDeviceGeofences(device.id),
     getRecentCommands(device.id),
+    getDevicePhotoCount(device.id),
   ]);
 
   return {
@@ -354,5 +390,6 @@ export async function getDeviceSnapshot(
     points,
     geofences: fences,
     commands: recentCommands,
+    photosCount,
   };
 }

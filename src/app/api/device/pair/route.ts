@@ -22,6 +22,7 @@ import { consumePairingCode } from "@/lib/auth/tokens";
 import { RATE_LIMITS } from "@/lib/constants";
 import { stripControlCharacters } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
+import { publishUserEvent } from "@/lib/live-events";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { requestContext } from "@/lib/request";
 import { pairDeviceSchema } from "@/lib/validation";
@@ -190,6 +191,8 @@ export async function POST(request: NextRequest) {
       userAgent: ctx.userAgent,
       metadata: { model: device.model, reconnected },
     });
+
+    publishUserEvent(userId, { kind: "device", deviceId: device.id });
 
     return ok({
       deviceId: device.id,

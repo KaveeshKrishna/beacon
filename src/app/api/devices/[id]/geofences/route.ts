@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { after } from "next/server";
 import { and, eq } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -15,6 +16,8 @@ import { audit } from "@/lib/audit";
 import { requireApiUser } from "@/lib/auth/guards";
 import { stripControlCharacters } from "@/lib/crypto";
 import { getDeviceForUser, getDeviceGeofences, toGeofenceDto } from "@/lib/data/devices";
+import { publishUserEvent } from "@/lib/live-events";
+import { sendConfigSyncPush } from "@/lib/push";
 import { assertTrustedOrigin, requestContext } from "@/lib/request";
 import { geofenceCreateSchema } from "@/lib/validation";
 
@@ -91,6 +94,17 @@ export async function POST(
       metadata: { deviceId: device.id },
     });
 
+    publishUserEvent(session.user.id, { kind: "geofence", deviceId: device.id });
+    if (device.fcmTokenEnc) {
+      after(async () => {
+        await sendConfigSyncPush({
+          deviceId: device.id,
+          fcmTokenEnc: device.fcmTokenEnc,
+          reason: "geofence",
+        });
+      });
+    }
+
     return ok({ geofence: toGeofenceDto(row) }, { status: 201 });
   } catch (error) {
     return errorResponse(error);
@@ -133,6 +147,17 @@ export async function DELETE(
       ipHash: ctx.ipHash,
       userAgent: ctx.userAgent,
     });
+
+    publishUserEvent(session.user.id, { kind: "geofence", deviceId: device.id });
+    if (device.fcmTokenEnc) {
+      after(async () => {
+        await sendConfigSyncPush({
+          deviceId: device.id,
+          fcmTokenEnc: device.fcmTokenEnc,
+          reason: "geofence",
+        });
+      });
+    }
 
     return ok({ deleted: true });
   } catch (error) {

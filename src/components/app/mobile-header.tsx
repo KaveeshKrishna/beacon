@@ -5,16 +5,18 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Wordmark } from "@/components/brand/logo";
+import { useLiveDevices } from "@/components/app/live-app-provider";
 import { SidebarNav, UserMenu, type SidebarDevice } from "@/components/app/sidebar-nav";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 
 export function MobileHeader({
-  devices,
+  devices: initialDevices,
   user,
 }: {
   devices: SidebarDevice[];
   user: { name: string; email: string };
 }) {
+  const devices = useLiveDevices(initialDevices);
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 

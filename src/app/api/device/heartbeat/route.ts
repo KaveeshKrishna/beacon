@@ -23,6 +23,8 @@ import {
   maybeSendSimChangeAlert,
 } from "@/lib/notifications";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
+import { mergeDeviceCadence, resolvePresenceWindows } from "@/lib/presence";
 import { requestContext } from "@/lib/request";
 import { heartbeatSchema } from "@/lib/validation";
 
@@ -58,12 +60,25 @@ export async function POST(request: NextRequest) {
       ? stripControlCharacters(input.androidVersion, 40)
       : "";
     const now = Date.now();
+    const cleanedFenceName =
+      input.cadence?.insideGeofenceName === undefined ||
+      input.cadence?.insideGeofenceName === null
+        ? input.cadence?.insideGeofenceName
+        : stripControlCharacters(input.cadence.insideGeofenceName, 60) || null;
+    const nextConfig = input.cadence
+      ? mergeDeviceCadence(
+          device.config,
+          { ...input.cadence, insideGeofenceName: cleanedFenceName },
+          new Date(now),
+        )
+      : device.config;
 
     const [, pending, config] = await Promise.all([
       db()
         .update(devices)
         .set({
           lastSeenAt: new Date(now),
+          ...(input.cadence ? { config: nextConfig } : {}),
           batteryLevel: input.batteryLevel ?? device.batteryLevel,
           isCharging: input.isCharging ?? device.isCharging,
           networkType: nextNetworkType || device.networkType,
@@ -84,16 +99,20 @@ export async function POST(request: NextRequest) {
       claimPendingCommands(device.id),
       deviceRuntimeConfig({
         ...device,
+        config: nextConfig,
         simState: nextSimState ?? device.simState,
         batteryLevel: input.batteryLevel ?? device.batteryLevel,
         isCharging: input.isCharging ?? device.isCharging,
       }),
     ]);
 
-    const offlineMinutes = device.config?.offlineAlertMinutes ?? 45;
+    const offlineMinutes =
+      resolvePresenceWindows(nextConfig).effectiveOfflineAlertMinutes;
     const mightHaveOfflineAlert =
       !device.lastSeenAt ||
       now - device.lastSeenAt.getTime() >= Math.max(5, offlineMinutes - 5) * 60_000;
+
+    publishUserEvent(device.userId, { kind: "device", deviceId: device.id });
 
     if (mightHaveOfflineAlert || simChanged) {
       after(async () => {

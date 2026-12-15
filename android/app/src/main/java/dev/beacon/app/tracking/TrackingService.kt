@@ -1,8 +1,11 @@
 package dev.beacon.app.tracking
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
@@ -12,8 +15,17 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import dev.beacon.app.BeaconApplication
 import dev.beacon.app.core.AppPreferences
+import dev.beacon.app.data.DeviceStatusReader
+import dev.beacon.app.location.GeofenceMonitor
+import dev.beacon.app.location.SignificantMotionWatcher
 import dev.beacon.app.location.TrackingScheduler
 import dev.beacon.app.notifications.NotificationHelper
 import dev.beacon.app.sync.SyncTrigger
@@ -32,6 +44,8 @@ class TrackingService : Service() {
     private var cadenceJob: Job? = null
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
+    private var fusedClient: FusedLocationProviderClient? = null
+    private var fusedCallback: LocationCallback? = null
     private val lastSyncAttempt = AtomicLong(0L)
     private val lastGpsFixAt = AtomicLong(0L)
     private var lastGpsAccuracyM: Float = Float.MAX_VALUE
@@ -69,7 +83,7 @@ class TrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = app.container.prefs
-        val interval = prefs.effectiveIntervalMinutes()
+        val interval = activeIntervalMinutes(prefs)
         if (!foregroundStarted ||
             prefs.pairing() == null ||
             prefs.authRevoked ||
@@ -84,8 +98,9 @@ class TrackingService : Service() {
 
         TrackingScheduler.onForegroundTrackingStarted(this, prefs)
 
-        val key = "${prefs.lostMode}|$interval"
-        if (key != cadenceKey || listener == null) {
+        val motionWake = intent?.action == ACTION_MOTION_WAKE
+        val key = "${prefs.lostMode}|$interval|${prefs.isStationary}"
+        if (motionWake || key != cadenceKey || (!prefs.isStationary && !hasActiveLocationListener())) {
             cadenceKey = key
             stopLocationUpdates()
             pollJob?.cancel()
@@ -95,7 +110,10 @@ class TrackingService : Service() {
             val now = System.currentTimeMillis()
             val launchedStartupSync = if (now - lastSyncAttempt.get() >= STARTUP_SYNC_GUARD_MS) {
                 lastSyncAttempt.set(now)
-                scope.launch { app.container.syncEngine.run(SyncTrigger.LIVE) }
+                scope.launch {
+                    app.container.syncEngine.run(SyncTrigger.LIVE)
+                    syncStationaryState(prefs)
+                }
                 true
             } else {
                 false
@@ -162,11 +180,63 @@ class TrackingService : Service() {
         }
         scope.launch {
             app.container.syncEngine.run(SyncTrigger.LIVE, point)
+            syncStationaryState(prefs)
         }
     }
 
+    private fun hasActiveLocationListener(): Boolean =
+        listener != null || fusedCallback != null
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun syncStationaryState(prefs: AppPreferences) {
+        val nextKey = "${prefs.lostMode}|${activeIntervalMinutes(prefs)}|${prefs.isStationary}"
+        if (nextKey == cadenceKey) return
+        cadenceKey = nextKey
+        SignificantMotionWatcher.sync(this, prefs)
+        if (!prefs.lostMode && prefs.isStationary) {
+            // While stationary inside the faster outside cadence, release continuous
+            // balanced batch listeners until SignificantMotionWatcher fires or the
+            // 20-minute stationary ticker performs a lightweight check-in.
+            stopLocationUpdates()
+        } else if (!hasActiveLocationListener()) {
+            startLocationUpdates(prefs)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun startLocationUpdates(prefs: AppPreferences) {
-        if (listener != null) return
+        if (hasActiveLocationListener() || !hasLocationPermission()) return
+        if (!prefs.lostMode && prefs.isStationary) {
+            SignificantMotionWatcher.sync(this, prefs)
+            return
+        }
+
+        if (!prefs.lostMode && GeofenceMonitor.isPlayServicesAvailable(this)) {
+            val interval = intervalMs(prefs)
+            val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, interval)
+                .setMinUpdateIntervalMillis(MIN_BALANCED_UPDATE_MS.coerceAtMost(interval))
+                .setMinUpdateDistanceMeters(35f)
+                .setMaxUpdateDelayMillis(interval)
+                .build()
+            val callback = object : LocationCallback() {
+                override fun onLocationResult(result: LocationResult) {
+                    result.lastLocation?.let { handleLocation(prefs, it) }
+                }
+            }
+            try {
+                val client = LocationServices.getFusedLocationProviderClient(this)
+                client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                fusedClient = client
+                fusedCallback = callback
+                return
+            } catch (_: Exception) {
+                // Fall back to passive network provider below if Play Services fails.
+            }
+        }
+
         val manager = getSystemService(LocationManager::class.java) ?: return
         locationManager = manager
         val locationListener = object : LocationListener {
@@ -184,8 +254,12 @@ class TrackingService : Service() {
 
         val lostMode = prefs.lostMode
         val requestInterval = if (lostMode) LOST_UPDATE_INTERVAL_MS else intervalMs(prefs)
-        val minDistance = if (lostMode) 20f else 25f
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val minDistance = if (lostMode) 20f else 50f
+        val providers = if (lostMode) {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        } else {
+            listOf(LocationManager.NETWORK_PROVIDER)
+        }
 
         for (provider in providers) {
             try {
@@ -207,6 +281,18 @@ class TrackingService : Service() {
     }
 
     private fun stopLocationUpdates() {
+        val fused = fusedClient
+        val callback = fusedCallback
+        if (fused != null && callback != null) {
+            try {
+                fused.removeLocationUpdates(callback)
+            } catch (_: Exception) {
+                // Already removed.
+            }
+        }
+        fusedCallback = null
+        fusedClient = null
+
         val manager = locationManager
         val listener = listener
         if (manager != null && listener != null) {
@@ -248,12 +334,16 @@ class TrackingService : Service() {
                 if (now - lastSyncAttempt.get() < interval) continue
                 lastSyncAttempt.set(now)
                 app.container.syncEngine.run(SyncTrigger.LIVE)
+                syncStationaryState(prefs)
             }
         }
     }
 
+    private fun activeIntervalMinutes(prefs: AppPreferences): Int =
+        prefs.activeIntervalMinutes(DeviceStatusReader.read(this).isCharging)
+
     private fun intervalMs(prefs: AppPreferences): Long =
-        prefs.effectiveIntervalMinutes().coerceIn(1, 1440) * 60_000L
+        activeIntervalMinutes(prefs).coerceIn(1, 1440) * 60_000L
 
     private fun pollIntervalMs(prefs: AppPreferences): Long = when {
         prefs.lostMode -> LOST_POLL_INTERVAL_MS
@@ -261,7 +351,9 @@ class TrackingService : Service() {
     }.coerceAtLeast(MIN_POLL_INTERVAL_MS)
 
     companion object {
+        private const val ACTION_MOTION_WAKE = "dev.beacon.app.action.MOTION_WAKE"
         private const val LOST_UPDATE_INTERVAL_MS = 30_000L
+        private const val MIN_BALANCED_UPDATE_MS = 2 * 60_000L
         private const val LIVE_GAP_MS = 30_000L
         private const val LOST_POLL_INTERVAL_MS = 2 * 60_000L
         private const val MIN_POLL_INTERVAL_MS = 60_000L
@@ -270,6 +362,11 @@ class TrackingService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, TrackingService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun wakeFromMotion(context: Context) {
+            val intent = Intent(context, TrackingService::class.java).setAction(ACTION_MOTION_WAKE)
             ContextCompat.startForegroundService(context, intent)
         }
 

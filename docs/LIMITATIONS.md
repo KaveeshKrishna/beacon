@@ -2,7 +2,7 @@
 
 Beacon is honest about what a phone app can and cannot do. This page is the list of things that will not work, may work slowly, or require a decision before you rely on Beacon for a real emergency.
 
-**Read this before deploying.** `v0.2.0` has not had an independent security audit.
+**Read this before deploying.** `v0.3.0` has not had an independent security audit.
 
 ---
 
@@ -122,7 +122,8 @@ In `v0.2.0+`, Beacon registers an encrypted FCM token when `google-services.json
 
 ### Find My direction
 
-- The arrow is a straight-line bearing, not a walking or driving route. It does not know about roads, rivers, buildings, or entrances.
+- The arrow and summary label show `straight-line` distance and true-north bearing, not a walking or driving route (so road directions in Maps are longer). Beacon deliberately avoids third-party routing APIs so your coordinates stay between your phone and your server.
+- Find My staleness (`staleAfterMinutes`) follows the target phone's active reported cadence rather than a flat 10 minutes, and live origin fixes expire automatically after 10 minutes when location updates pause.
 - Distance is calculated from this phone's current fix and the other device's last uploaded fix. Either error is carried into the result; a stale destination is labelled as stale.
 - The compass uses the platform rotation-vector and magnetometer. Metal, magnets, car dashboards, and indoor spaces can distort the heading. A phone without a magnetometer falls back to true north.
 - The other device must have uploaded a fix. A phone that has never checked in, or whose queue is still offline, shows no direction.
@@ -150,7 +151,7 @@ In `v0.2.0+`, Beacon registers an encrypted FCM token when `google-services.json
 - Android 8.0+ only. iOS and Windows clients do not exist yet.
 - The web dashboard is responsive and installable as a PWA, but it is not a substitute for the Android app: a browser cannot provide continuous background location.
 - The Android UI is English-only and has not had a formal accessibility audit.
-- Android unit tests cover version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine, 3D tilt-compensated compass rotation math, location cache age limits and battery/GPS selection predicates, check-in interval arithmetic, and PKCE verification; there is no instrumentation suite. CI runs `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintRelease`, and tag releases run `:app:testReleaseUnitTest`, `:app:lintRelease`, and `:app:assembleRelease`.
+- Android unit tests cover version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine, stationary displacement/cadence step-down math (`StationaryMath`), 3D tilt-compensated compass rotation math, location cache age limits and battery/GPS selection predicates, check-in interval arithmetic, and PKCE verification; there is no instrumentation suite. CI runs `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintRelease`, and tag releases run `:app:testReleaseUnitTest`, `:app:lintRelease`, and `:app:assembleRelease`.
 - The app has been exercised on an API 36 emulator. It has not been tested on a physical handset, across OEM skins, or through a full battery cycle.
 
 ---

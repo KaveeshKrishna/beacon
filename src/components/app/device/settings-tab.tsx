@@ -7,7 +7,9 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FormMessage, Input } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
+import { useRefreshLiveDevices } from "@/components/app/live-app-provider";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 import type { DeviceSummary } from "@/lib/data/devices";
 
@@ -38,10 +40,14 @@ export function DeviceSettingsTab({
 }) {
   const router = useRouter();
   const { push } = useToast();
+  const refreshLiveDevices = useRefreshLiveDevices();
   const [name, setName] = useState(summary.name);
   const [trackingProfile, setTrackingProfile] = useState(summary.trackingProfile);
   const [offlineAlertMinutes, setOfflineAlertMinutes] = useState(
     String(summary.offlineAlertMinutes),
+  );
+  const [adaptiveOfflineAlert, setAdaptiveOfflineAlert] = useState(
+    summary.offlineAlertMode !== "fixed",
   );
   const [fallbackSmsNumber, setFallbackSmsNumber] = useState("");
   const [removeFallbackSms, setRemoveFallbackSms] = useState(false);
@@ -68,6 +74,7 @@ export function DeviceSettingsTab({
             name,
             trackingProfile,
             offlineAlertMinutes: Number(offlineAlertMinutes),
+            offlineAlertMode: adaptiveOfflineAlert ? "adaptive" : "fixed",
             ...(fallbackSmsNumber.trim()
               ? { fallbackSmsNumber: fallbackSmsNumber.trim() }
               : removeFallbackSms
@@ -79,9 +86,12 @@ export function DeviceSettingsTab({
       onUpdated(data.summary);
       setFallbackSmsNumber("");
       setRemoveFallbackSms(false);
+      void refreshLiveDevices();
       push({
         title: "Device settings saved",
-        description: "The app picks these up on its next heartbeat.",
+        description: summary.pushEnabled
+          ? "Push wakeup sent to apply settings promptly."
+          : "The app picks these up on its next check-in.",
         tone: "success",
       });
       router.refresh();
@@ -198,21 +208,47 @@ export function DeviceSettingsTab({
             </p>
           </div>
 
-          <Field
-            htmlFor="offline-alert"
-            hint="When no heartbeat arrives within this window, Beacon emails a stale-device alert. Minimum 10 minutes."
-            label="Offline alert after (minutes)"
-          >
-            <Input
-              id="offline-alert"
-              max={10080}
-              min={10}
-              onChange={(event) => setOfflineAlertMinutes(event.target.value)}
-              required
-              type="number"
-              value={offlineAlertMinutes}
-            />
-          </Field>
+          <div className="space-y-3 rounded-lg border border-line bg-surface-2/40 p-3.5">
+            <label className="flex items-center justify-between gap-3 text-[11.5px] font-medium text-ink">
+              Adapt offline alerts to check-in cadence
+              <Switch
+                checked={adaptiveOfflineAlert}
+                onCheckedChange={setAdaptiveOfflineAlert}
+              />
+            </label>
+            <p className="text-[10.5px] leading-4 text-muted">
+              {adaptiveOfflineAlert
+                ? `Automatically raises the quiet-device threshold when a device checks in less often (currently effective at ${summary.effectiveOfflineAlertMinutes} min${
+                    summary.expectedIntervalMinutes
+                      ? ` for a ${summary.expectedIntervalMinutes} min interval`
+                      : ""
+                  }) while keeping tight alerts outside fences.`
+                : "Fixed mode uses the exact number of minutes below even when the phone is on a longer inside-geofence interval."}
+            </p>
+            <Field
+              htmlFor="offline-alert"
+              hint={
+                adaptiveOfflineAlert
+                  ? "Base minimum window when outside geofences (minimum 10 minutes)."
+                  : "Exact threshold before Beacon emails a stale-device alert (minimum 10 minutes)."
+              }
+              label={
+                adaptiveOfflineAlert
+                  ? "Minimum offline alert (minutes)"
+                  : "Offline alert after (minutes)"
+              }
+            >
+              <Input
+                id="offline-alert"
+                max={10080}
+                min={10}
+                onChange={(event) => setOfflineAlertMinutes(event.target.value)}
+                required
+                type="number"
+                value={offlineAlertMinutes}
+              />
+            </Field>
+          </div>
 
           <Field
             hint="Optional. Stored encrypted. The Android app may text one map link to this number when it has a fix but no data connection. Requires the SMS permission on the device and a working carrier; it is best-effort, not a guarantee."

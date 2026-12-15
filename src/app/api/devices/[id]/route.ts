@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { after } from "next/server";
 import { eq } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -20,6 +21,8 @@ import {
   toDeviceSummary,
 } from "@/lib/data/devices";
 import { encryptSecret, stripControlCharacters } from "@/lib/crypto";
+import { publishUserEvent } from "@/lib/live-events";
+import { sendConfigSyncPush } from "@/lib/push";
 import { assertTrustedOrigin, requestContext } from "@/lib/request";
 import { deviceUpdateSchema, locationQuerySchema } from "@/lib/validation";
 
@@ -79,6 +82,9 @@ export async function PATCH(
       ...(input.offlineAlertMinutes !== undefined
         ? { offlineAlertMinutes: input.offlineAlertMinutes }
         : {}),
+      ...(input.offlineAlertMode !== undefined
+        ? { offlineAlertMode: input.offlineAlertMode }
+        : {}),
     };
 
     const updated = await db()
@@ -121,6 +127,23 @@ export async function PATCH(
         fallbackSmsChanged: input.fallbackSmsNumber !== undefined,
       },
     });
+
+    publishUserEvent(session.user.id, { kind: "device", deviceId: next.id });
+
+    if (
+      next.fcmTokenEnc &&
+      (input.trackingProfile !== undefined ||
+        input.offlineAlertMinutes !== undefined ||
+        input.fallbackSmsNumber !== undefined)
+    ) {
+      after(async () => {
+        await sendConfigSyncPush({
+          deviceId: next.id,
+          fcmTokenEnc: next.fcmTokenEnc,
+          reason: "settings",
+        });
+      });
+    }
 
     const latest = await getLatestLocation(device.id);
     return ok({ summary: toDeviceSummary(next, latest) });
@@ -166,6 +189,8 @@ export async function DELETE(
       ipHash: ctx.ipHash,
       userAgent: ctx.userAgent,
     });
+
+    publishUserEvent(session.user.id, { kind: "device", deviceId: device.id });
 
     return ok({ revoked: true, purged: purge });
   } catch (error) {

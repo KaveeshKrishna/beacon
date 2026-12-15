@@ -256,4 +256,51 @@ describe("cloudflare failover worker", () => {
     expect(step2.transition).toBe("exit");
     expect(step2.reason).toBe("confirmed");
   });
+
+  it("persists self-reported cadence inside devices.config during edge failover", async () => {
+    const capturedValues: unknown[] = [];
+    const baseSql = makeFakeSql().sql;
+    const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const query = strings.join(" ").replace(/\s+/g, " ").trim();
+      if (query.startsWith("UPDATE devices SET last_seen_at")) {
+        capturedValues.push(values);
+      }
+      return baseSql(strings, ...(values as []));
+    }) as unknown as SqlClient;
+
+    const worker = createWorker({
+      createSql: () => sql,
+      originFetch: async () => new Response("down", { status: 530 }),
+    });
+
+    const resp = await worker.fetch(
+      new Request("https://beacon.example.com/api/device/heartbeat", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer bc_dev_test123",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          batteryLevel: 90,
+          cadence: {
+            effectiveIntervalMinutes: 60,
+            cadenceMode: "automatic",
+            insideGeofence: true,
+            insideGeofenceName: "Home",
+            motionState: "stationary",
+          },
+        }),
+      }),
+      TEST_ENV,
+    );
+
+    expect(resp.status).toBe(200);
+    const jsonArg = capturedValues
+      .flat()
+      .find((item) => typeof item === "string" && item.includes("effectiveIntervalMinutes"));
+    expect(jsonArg).toBeDefined();
+    expect(String(jsonArg)).toContain('"offlineAlertMinutes":45');
+    expect(String(jsonArg)).toContain('"effectiveIntervalMinutes":60');
+    expect(String(jsonArg)).toContain('"insideGeofenceName":"Home"');
+  });
 });

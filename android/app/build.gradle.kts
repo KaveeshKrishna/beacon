@@ -48,8 +48,8 @@ android {
         applicationId = "dev.beacon.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.2.2"
+        versionCode = 14
+        versionName = "0.3.0"
         resourceConfigurations += listOf("en")
         buildConfigField("String", "BEACON_BASE_URL", "\"$beaconBaseUrl\"")
     }

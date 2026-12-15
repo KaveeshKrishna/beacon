@@ -14,6 +14,7 @@ import {
 import { authenticateDevice } from "@/lib/auth/device";
 import { deviceRuntimeConfig } from "@/lib/device/payload";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
 import { requestContext } from "@/lib/request";
 import { commandAckSchema } from "@/lib/validation";
 
@@ -64,6 +65,8 @@ export async function POST(request: NextRequest) {
     if (updated.length === 0) {
       throw new ApiError(404, "not_found", "Command not found or already closed.");
     }
+
+    publishUserEvent(device.userId, { kind: "command", deviceId: device.id });
 
     return ok({
       acknowledged: true,

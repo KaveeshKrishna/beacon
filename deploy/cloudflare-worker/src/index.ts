@@ -19,11 +19,22 @@ export type WorkerDeps = {
   originFetch?: typeof fetch;
 };
 
+type WorkerDeviceConfig = {
+  offlineAlertMinutes?: number;
+  offlineAlertMode?: "adaptive" | "fixed";
+  effectiveIntervalMinutes?: number | null;
+  cadenceMode?: "automatic" | "fixed" | "lost" | null;
+  insideGeofence?: boolean | null;
+  insideGeofenceName?: string | null;
+  motionState?: "moving" | "stationary" | "unknown" | null;
+  cadenceReportedAt?: string | null;
+};
+
 type AuthenticatedDevice = {
   id: string;
   tracking_profile: string;
   status: string;
-  config: { offlineAlertMinutes?: number } | null;
+  config: WorkerDeviceConfig | null;
   battery_level: number | null;
   is_charging: boolean | null;
   network_type: string | null;
@@ -139,6 +150,86 @@ function finiteInRange(value: unknown, min: number, max: number): number | null 
 function intInRange(value: unknown, min: number, max: number): number | null {
   const num = finiteInRange(value, min, max);
   return num !== null && Number.isInteger(num) ? num : null;
+}
+
+function mergeWorkerCadenceConfig(
+  existing: WorkerDeviceConfig | null | undefined,
+  rawCadence: unknown,
+  nowMs: number,
+): WorkerDeviceConfig | null {
+  if (!isPlainObject(rawCadence)) return null;
+
+  const base: WorkerDeviceConfig = {
+    offlineAlertMinutes:
+      typeof existing?.offlineAlertMinutes === "number" &&
+      Number.isFinite(existing.offlineAlertMinutes)
+        ? existing.offlineAlertMinutes
+        : 45,
+    ...(existing?.offlineAlertMode ? { offlineAlertMode: existing.offlineAlertMode } : {}),
+  };
+
+  const interval =
+    rawCadence.effectiveIntervalMinutes === null
+      ? null
+      : intInRange(rawCadence.effectiveIntervalMinutes, 1, 1440) ??
+        existing?.effectiveIntervalMinutes ??
+        null;
+  const cadenceMode =
+    rawCadence.cadenceMode === "automatic" ||
+    rawCadence.cadenceMode === "fixed" ||
+    rawCadence.cadenceMode === "lost"
+      ? rawCadence.cadenceMode
+      : rawCadence.cadenceMode === null
+        ? null
+        : existing?.cadenceMode ?? null;
+  const insideGeofence =
+    typeof rawCadence.insideGeofence === "boolean"
+      ? rawCadence.insideGeofence
+      : rawCadence.insideGeofence === null
+        ? null
+        : existing?.insideGeofence ?? null;
+  const motionState =
+    rawCadence.motionState === "moving" ||
+    rawCadence.motionState === "stationary" ||
+    rawCadence.motionState === "unknown"
+      ? rawCadence.motionState
+      : rawCadence.motionState === null
+        ? null
+        : existing?.motionState ?? null;
+  const insideGeofenceName =
+    insideGeofence === false
+      ? null
+      : rawCadence.insideGeofenceName === null
+        ? null
+        : stripControl(rawCadence.insideGeofenceName, 60) ??
+          existing?.insideGeofenceName ??
+          null;
+
+  return {
+    ...base,
+    effectiveIntervalMinutes: interval,
+    cadenceMode,
+    insideGeofence,
+    insideGeofenceName,
+    motionState,
+    cadenceReportedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+function effectiveWorkerOfflineMinutes(
+  config: WorkerDeviceConfig | null | undefined,
+): number {
+  const configured =
+    typeof config?.offlineAlertMinutes === "number" &&
+    Number.isFinite(config.offlineAlertMinutes)
+      ? Math.max(10, Math.round(config.offlineAlertMinutes))
+      : 45;
+  if (config?.offlineAlertMode === "fixed") return configured;
+  const interval = config?.effectiveIntervalMinutes;
+  if (typeof interval !== "number" || !Number.isFinite(interval) || interval < 1) {
+    return configured;
+  }
+  return Math.min(10_080, Math.max(configured, Math.round(interval * 1.5) + 15));
 }
 
 async function readBoundedBody(
@@ -733,6 +824,8 @@ async function handleLocations(
   const nextApp = stripControl(raw.appVersion, 40) ?? device.app_version;
   const nextAndroid =
     stripControl(raw.androidVersion, 40) ?? device.android_version;
+  const nextConfig = mergeWorkerCadenceConfig(device.config, raw.cadence, now);
+  const configJson = nextConfig ? JSON.stringify(nextConfig) : null;
 
   await sql`
     UPDATE devices
@@ -745,14 +838,13 @@ async function handleLocations(
       sim_state = ${nextSim},
       app_version = ${nextApp},
       android_version = ${nextAndroid},
+      config = CASE WHEN ${configJson !== null} THEN ${configJson}::jsonb ELSE config END,
       updated_at = NOW()
     WHERE id = ${device.id}::uuid
   `;
 
-  const offlineMinutes =
-    typeof device.config?.offlineAlertMinutes === "number"
-      ? device.config.offlineAlertMinutes
-      : 45;
+  const resolvedConfig = nextConfig ?? device.config;
+  const offlineMinutes = effectiveWorkerOfflineMinutes(resolvedConfig);
   const lastSeenMs = toEpochMs(device.last_seen_at);
   const mightHaveOfflineAlert =
     lastSeenMs === null ||
@@ -767,6 +859,7 @@ async function handleLocations(
 
   const updatedDevice: AuthenticatedDevice = {
     ...device,
+    config: resolvedConfig,
     sim_state: nextSim,
     app_version: nextApp,
     android_version: nextAndroid,
@@ -808,6 +901,8 @@ async function handleHeartbeat(
   const sim = stripControl(raw.simState, 32)?.toUpperCase() ?? device.sim_state;
   const appVer = stripControl(raw.appVersion, 40) ?? device.app_version;
   const androidVer = stripControl(raw.androidVersion, 40) ?? device.android_version;
+  const hbConfig = mergeWorkerCadenceConfig(device.config, raw.cadence, Date.now());
+  const hbConfigJson = hbConfig ? JSON.stringify(hbConfig) : null;
 
   await sql`
     UPDATE devices
@@ -819,14 +914,24 @@ async function handleHeartbeat(
       sim_state = ${sim},
       app_version = ${appVer},
       android_version = ${androidVer},
+      config = CASE WHEN ${hbConfigJson !== null} THEN ${hbConfigJson}::jsonb ELSE config END,
       updated_at = NOW()
     WHERE id = ${device.id}::uuid
   `;
 
-  await resolveOfflineAlert(sql, device.id);
+  const resolvedHbConfig = hbConfig ?? device.config;
+  const hbOfflineMinutes = effectiveWorkerOfflineMinutes(resolvedHbConfig);
+  const hbLastSeenMs = toEpochMs(device.last_seen_at);
+  if (
+    hbLastSeenMs === null ||
+    Date.now() - hbLastSeenMs >= Math.max(5, hbOfflineMinutes - 5) * 60_000
+  ) {
+    await resolveOfflineAlert(sql, device.id);
+  }
 
   const updatedDevice: AuthenticatedDevice = {
     ...device,
+    config: resolvedHbConfig,
     battery_level: battery,
     is_charging: charging,
     sim_state: sim,

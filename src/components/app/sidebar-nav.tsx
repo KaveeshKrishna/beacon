@@ -14,6 +14,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { useLiveDevices } from "@/components/app/live-app-provider";
 import { cn } from "@/lib/cn";
 import {
   Dropdown,
@@ -45,13 +46,14 @@ function isActive(pathname: string, href: string): boolean {
 }
 
 export function SidebarNav({
-  devices,
+  devices: initialDevices,
   onNavigate,
 }: {
   devices: SidebarDevice[];
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const devices = useLiveDevices(initialDevices);
 
   return (
     <div className="flex h-full flex-col">

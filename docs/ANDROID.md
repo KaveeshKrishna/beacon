@@ -123,7 +123,7 @@ WorkManager is inexact. Doze, App Standby, and OEM task killers can delay a run 
 
 A heartbeat is only sent separately (at most every 25 minutes) when no location batch was just uploaded: every successful `POST /api/device/locations` upload already updates battery level, charging state, network type, SIM state, app/Android version, and any newly refreshed `fcmToken`, cutting background requests roughly in half.
 
-When FCM push is configured (`FcmBridge` + `BeaconMessagingService`), dashboard commands wake the device within seconds and `BeaconControlWorker` scales back to a 12-hour safety check. Without FCM, `BeaconControlWorker` polls commands at 30 minutes (`60` minutes on the `low` profile), and checks `config.mobileSessionActive` returned in regular sync responses instead of making extra polling requests.
+When FCM push is configured (`FcmBridge` + `BeaconMessagingService`), dashboard commands wake the device within seconds via expedited `BeaconWorker` runs, device settings/geofence edits trigger lightweight `commandOnly` `config_sync` refreshes without waking GPS, and `BeaconControlWorker` scales back to a 12-hour safety check. Both the Device info card and Lost Screen show `Push wakeups` as `Active (FCM)` or `Fallback poll`. Without FCM, `BeaconControlWorker` polls commands at 30 minutes (`60` minutes on the `low` profile), and checks `config.mobileSessionActive` returned in regular sync responses instead of making extra polling requests.
 
 ### Lost mode: foreground service
 
@@ -143,9 +143,9 @@ The Android 13+ **Active apps → Stop** action is different: it kills the entir
 
 The app does **not** request `SCHEDULE_EXACT_ALARM` or hold an indefinite wake lock. It does attempt to restart lost mode after boot, but Android may refuse a foreground-service start from the background; periodic work remains the fallback. These choices trade a small amount of punctuality for store-policy and battery sanity.
 
-### Check-in interval and geofences
+### Check-in interval, stationary step-down, and geofences
 
-The app offers Automatic, or a fixed interval of 1, 2, 5, 10, 15, 30, 60, or 120 minutes. Fixed intervals are always obeyed exactly; anything under 15 minutes runs through the foreground service, and the rest through WorkManager.
+The app offers Automatic, or a fixed interval of 1, 2, 5, 10, 15, 30, 60, or 120 minutes. Fixed intervals or active under-15-minute schedules run through `TrackingService`, and longer intervals run through WorkManager. During non-lost sub-15-minute cadences (for example, 5 minutes outside a geofence), `TrackingService` avoids 24/7 continuous raw `GPS_PROVIDER` listeners in favor of batched balanced Fused updates (`Priority.PRIORITY_BALANCED_POWER_ACCURACY`), and `StationaryMath` detects stillness (`>= 2` fixes within `35 m` over `>= 3 min` while unplugged) to slow live check-ins to 20 minutes and suspend location listeners until `Sensor.TYPE_SIGNIFICANT_MOTION` fires (`Motion` / `Check-in` status appears in the Home card). The full `30 s` `GPS_PROVIDER` + `NETWORK_PROVIDER` listener loop runs only in Lost Mode. Each uploaded location batch and heartbeat reports the active `cadence` snapshot to the server so dashboard presence and offline alerts adapt automatically to 60-minute indoor or 20-minute stationary schedules.
 
 Automatic follows the dashboard profile and, when the server has geofences for this device, adapts to the phone's last fix:
 
@@ -183,8 +183,8 @@ An optional account link lets one phone see the other devices on the same Beacon
 
 **Linked phones.** The account screen lists every active device on the account with its presence, battery, and latest fix. Selecting another device shows:
 
-- a dual-pin MapLibre overview showing both phones and the dashed straight-line bearing;
-- straight-line distance and cardinal direction computed from live foreground origin GPS and 15-second auto-refreshes;
+- a dual-pin MapLibre overview showing both phones (re-framing when your own origin moves `> 0.001°`) and the dashed straight-line bearing;
+- `straight-line` distance and cardinal direction computed non-blockingly using Fused + platform `rememberLiveOrigin` (`180 s` GPS dominance window, automatic 10-minute origin expiry, cadence-aware `staleAfterMinutes` staleness check) and 15-second auto-refreshes;
 - a 3D tilt-compensated compass dial (using `CompassMath` with `ROTATION_VECTOR`, `GEOMAGNETIC_ROTATION_VECTOR`, or accelerometer + magnetometer fallback) plus calibration warnings when magnetic accuracy drops;
 - age, accuracy, provider, and mocked-location warnings;
 - buttons for **Direction** and **Maps** (a `geo:` handoff with an OpenStreetMap fallback for turn-by-turn road routes).

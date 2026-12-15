@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { after } from "next/server";
 import { and, eq } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -16,6 +17,8 @@ import { requireApiUser } from "@/lib/auth/guards";
 import { stripControlCharacters } from "@/lib/crypto";
 import { toGeofenceDto } from "@/lib/data/devices";
 import { isUuid } from "@/lib/ids";
+import { publishUserEvent } from "@/lib/live-events";
+import { sendConfigSyncPush } from "@/lib/push";
 import { assertTrustedOrigin, requestContext } from "@/lib/request";
 import { geofenceUpdateSchema } from "@/lib/validation";
 
@@ -36,7 +39,7 @@ export async function PATCH(
     const input = await parseJson(request, geofenceUpdateSchema);
 
     const rows = await db()
-      .select({ geofence: geofences })
+      .select({ geofence: geofences, fcmTokenEnc: devices.fcmTokenEnc })
       .from(geofences)
       .innerJoin(devices, eq(devices.id, geofences.deviceId))
       .where(
@@ -44,6 +47,7 @@ export async function PATCH(
       )
       .limit(1);
     const existing = rows[0]?.geofence;
+    const fcmTokenEnc = rows[0]?.fcmTokenEnc ?? null;
     if (!existing) throw new ApiError(404, "not_found", "Geofence not found.");
 
     const geometryChanged =
@@ -86,6 +90,20 @@ export async function PATCH(
       userAgent: ctx.userAgent,
     });
 
+    publishUserEvent(session.user.id, {
+      kind: "geofence",
+      deviceId: existing.deviceId,
+    });
+    if (fcmTokenEnc) {
+      after(async () => {
+        await sendConfigSyncPush({
+          deviceId: existing.deviceId,
+          fcmTokenEnc,
+          reason: "geofence",
+        });
+      });
+    }
+
     return ok({ geofence: toGeofenceDto(next) });
   } catch (error) {
     return errorResponse(error);
@@ -106,7 +124,7 @@ export async function DELETE(
     if (!isUuid(id)) throw new ApiError(404, "not_found", "Geofence not found.");
 
     const rows = await db()
-      .select({ geofence: geofences })
+      .select({ geofence: geofences, fcmTokenEnc: devices.fcmTokenEnc })
       .from(geofences)
       .innerJoin(devices, eq(devices.id, geofences.deviceId))
       .where(
@@ -114,6 +132,7 @@ export async function DELETE(
       )
       .limit(1);
     const existing = rows[0]?.geofence;
+    const fcmTokenEnc = rows[0]?.fcmTokenEnc ?? null;
     if (!existing) throw new ApiError(404, "not_found", "Geofence not found.");
 
     await db().delete(geofences).where(eq(geofences.id, existing.id));
@@ -125,6 +144,20 @@ export async function DELETE(
       ipHash: ctx.ipHash,
       userAgent: ctx.userAgent,
     });
+
+    publishUserEvent(session.user.id, {
+      kind: "geofence",
+      deviceId: existing.deviceId,
+    });
+    if (fcmTokenEnc) {
+      after(async () => {
+        await sendConfigSyncPush({
+          deviceId: existing.deviceId,
+          fcmTokenEnc,
+          reason: "geofence",
+        });
+      });
+    }
 
     return ok({ deleted: true });
   } catch (error) {

@@ -22,16 +22,18 @@ object SignificantMotionWatcher {
     private var activeListener: TriggerEventListener? = null
 
     fun sync(context: Context, prefs: AppPreferences) {
-        val shouldWatch = prefs.pairing() != null &&
-            !prefs.authRevoked &&
-            !prefs.lostMode &&
-            prefs.instantFenceAlerts &&
-            prefs.geofences.isNotEmpty()
-        if (shouldWatch) {
+        if (shouldWatch(prefs)) {
             arm(context.applicationContext, prefs)
         } else {
             disarm(context.applicationContext)
         }
+    }
+
+    private fun shouldWatch(prefs: AppPreferences): Boolean {
+        if (prefs.pairing() == null || prefs.authRevoked || prefs.lostMode) return false
+        val watchingFences = prefs.instantFenceAlerts && prefs.geofences.isNotEmpty()
+        val fastOutsideCadence = prefs.effectiveIntervalMinutes() in 1 until TrackingScheduler.MIN_PERIODIC_MINUTES
+        return watchingFences || fastOutsideCadence
     }
 
     private fun arm(appContext: Context, prefs: AppPreferences) {
@@ -46,15 +48,17 @@ object SignificantMotionWatcher {
         val listener = object : TriggerEventListener() {
             override fun onTrigger(event: TriggerEvent?) {
                 armed.set(false)
-                val stillWanted = prefs.pairing() != null &&
-                    !prefs.authRevoked &&
-                    !prefs.lostMode &&
-                    prefs.instantFenceAlerts &&
-                    prefs.geofences.isNotEmpty()
-                if (!stillWanted) return
+                if (!shouldWatch(prefs)) return
 
+                val wasStationary = prefs.markDeviceMoved()
                 val now = System.currentTimeMillis()
-                if (now - prefs.lastMotionTriggerAt >= MOTION_DEBOUNCE_MS) {
+                if (wasStationary && TrackingScheduler.shouldRunForegroundService(prefs)) {
+                    TrackingScheduler.onMotionResumed(appContext, prefs)
+                }
+                if (prefs.instantFenceAlerts &&
+                    prefs.geofences.isNotEmpty() &&
+                    now - prefs.lastMotionTriggerAt >= MOTION_DEBOUNCE_MS
+                ) {
                     prefs.lastMotionTriggerAt = now
                     TrackingScheduler.verifyFenceSoon(appContext, delaySeconds = 10L)
                 }

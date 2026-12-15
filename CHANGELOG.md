@@ -6,6 +6,27 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
+## 0.3.0 — 2026-12-15
+
+### Added
+
+- **Cadence-aware presence & adaptive offline alerts (`src/lib/presence.ts`, `src/lib/notifications.ts`, `deploy/cloudflare-worker/`).** Devices attach their active cadence (`effectiveIntervalMinutes`, `cadenceMode`, geofence status, and `motionState`) to location batches and heartbeats (`devices.config.cadence`). Both the server and Cloudflare failover Worker scale online/stale/offline thresholds (`online = max(15, round(expected * 1.6) + 5) min`, `stale = max(25, expected * 3 + 10) min`) and support per-device `offlineAlertMode` (`auto` adaptive threshold `max(configured, expected * 2 + 15) min` vs `fixed`), eliminating false "Needs attention" flags and offline emails when phones check in every 60 minutes indoors while tightening promptly to 5-minute outside-fence tracking.
+- **Zero-DB Server-Sent Events console updates (`GET /api/events`, `GET /api/overview`, `GET /api/activity`, `src/components/app/live-app-provider.tsx`).** Dashboard Overview, sidebar/mobile counters, Activity feed, Pairing panel, and Device Detail tabs refresh automatically via lightweight in-memory SSE invalidations (paused when browser tabs are hidden) plus a short 2.5-second burst poll right after queuing a remote command (`SYNC_NOW`, `LOCATE_NOW`, etc.), with zero idle Neon/Postgres queries.
+- **Instant Firebase config sync pushes (`src/lib/push.ts`, `BeaconMessagingService`).** Editing geofences, device settings, or tracking profiles sends a normal-priority cooldown-gated `config_sync` FCM wakeup (`commandOnly = true`), applying updated policies promptly without triggering an extra GPS fix.
+- **Zero-permission stationary battery optimization (`StationaryTracker.kt`, `TrackingService.kt`).** Pure displacement/duration stillness classification (`>= 2` fixes within `35 m` over `>= 3 min` while unplugged) steps `< 15 min` outside-fence intervals up from 5 min to 20 min, releases continuous `LocationManager` GPS+network listeners during normal operation in favor of batched balanced Fused updates while moving, and pauses listeners during stillness until hardware `Sensor.TYPE_SIGNIFICANT_MOTION` wakes the service cleanly.
+
+### Fixed
+
+- **Find My distance & live origin freshness (`BeaconViewModel.kt`, `AccountUi.kt`, `FindMyMap.kt`, `GET /api/mobile/devices`).** Unblocked sibling device loading from parallel GPS sampling, expired stale cached origins after 10 minutes, lifted Play Services `FusedLocationProviderClient` + `LocationManager` `rememberLiveOrigin` (`180 s` GPS dominance, `LifecycleResumeEffect` permission restart) across both sibling cards and `DirectionView`, added `FindMyMap` origin-shift camera re-framing (`> 0.001°`), returned cadence-aware `staleAfterMinutes`/`expectedIntervalMinutes` to sibling cards, and labeled aerial measurements explicitly as `straight-line` alongside Maps road-route handoffs.
+- **FCM Doze handoff & unnecessary network-restore GPS fixes.** Handed `LOCATE_NOW` and urgent pushes directly to expedited `BeaconWorker` jobs instead of letting the ~18s FCM service window cancel cold GPS locks, fixed `BeaconApplication` network-available callbacks from acquiring GPS fixes when the encrypted upload queue is empty, and tightened `/api/devices/[id]/locations` `since` upper bounds (`+10 min`) to match ingest clock skew.
+
+### Verification
+
+- Web & Worker: `npm run typecheck`, `npm run lint`, `npm test` (`15 files, 95 tests`), `deploy/cloudflare-worker` TypeScript check, and `wrangler deploy --dry-run`.
+- Android: `StationaryTrackerTest` alongside existing JVM unit tests, release lint, and tagged APK build automated in `.github/workflows/ci.yml` and `.github/workflows/release-android.yml` (`versionCode 14`, `versionName 0.3.0`).
+
+---
+
 ## 0.2.2 — 2026-12-15
 
 ### Fixed

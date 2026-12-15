@@ -17,6 +17,7 @@ import { RATE_LIMITS } from "@/lib/constants";
 import { getDeviceGeofences, toGeofenceDto } from "@/lib/data/devices";
 import { stripControlCharacters } from "@/lib/crypto";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
 import { requestContext } from "@/lib/request";
 import { geofenceCreateSchema } from "@/lib/validation";
 
@@ -114,6 +115,8 @@ export async function POST(request: NextRequest) {
       metadata: { deviceId: device.id, via: "android" },
     });
 
+    publishUserEvent(device.userId, { kind: "geofence", deviceId: device.id });
+
     return ok({ geofence: toGeofenceDto(row) }, { status: 201 });
   } catch (error) {
     return errorResponse(error);
@@ -174,6 +177,8 @@ export async function DELETE(request: NextRequest) {
       userAgent: ctx.userAgent,
       metadata: { deviceId: device.id, via: "android" },
     });
+
+    publishUserEvent(device.userId, { kind: "geofence", deviceId: device.id });
 
     return ok({ deleted: true });
   } catch (error) {

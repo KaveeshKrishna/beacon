@@ -135,6 +135,14 @@ export const locationPointSchema = z.object({
   sequence: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
 });
 
+const cadenceReportSchema = z.object({
+  effectiveIntervalMinutes: z.number().int().min(1).max(1440).nullish(),
+  cadenceMode: z.enum(["automatic", "fixed", "lost"]).nullish(),
+  insideGeofence: z.boolean().nullish(),
+  insideGeofenceName: z.string().trim().max(60).nullish(),
+  motionState: z.enum(["moving", "stationary", "unknown"]).nullish(),
+});
+
 export const locationBatchSchema = z.object({
   points: z.array(locationPointSchema).min(1).max(200),
   simState: z.string().max(32).nullish(),
@@ -145,6 +153,7 @@ export const locationBatchSchema = z.object({
     .max(4096)
     .regex(/^[A-Za-z0-9_:.-]+$/, "Invalid push token.")
     .nullish(),
+  cadence: cadenceReportSchema.optional(),
 });
 
 export const heartbeatSchema = z.object({
@@ -159,6 +168,7 @@ export const heartbeatSchema = z.object({
     .nullish(),
   appVersion: z.string().max(40).optional(),
   androidVersion: z.string().max(40).optional(),
+  cadence: cadenceReportSchema.optional(),
 });
 
 export const deviceUpdateSchema = z
@@ -166,6 +176,7 @@ export const deviceUpdateSchema = z
     name: z.string().trim().min(1).max(80).optional(),
     trackingProfile: z.enum(TRACKING_PROFILES).optional(),
     offlineAlertMinutes: z.number().int().min(10).max(10_080).optional(),
+    offlineAlertMode: z.enum(["adaptive", "fixed"]).optional(),
     /**
      * E.164 number for best-effort SMS fallback from the Android app. An empty
      * string clears the saved number. The value is encrypted before storage.
@@ -185,6 +196,7 @@ export const deviceUpdateSchema = z
       value.name !== undefined ||
       value.trackingProfile !== undefined ||
       value.offlineAlertMinutes !== undefined ||
+      value.offlineAlertMode !== undefined ||
       value.fallbackSmsNumber !== undefined,
     { message: "No changes supplied." },
   );

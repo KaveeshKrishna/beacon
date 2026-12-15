@@ -224,6 +224,7 @@ fun BeaconApp(
                         onRecover = viewModel::recoverMfa,
                         onDismissRecovery = viewModel::dismissRecoveryResult,
                         onDismissError = viewModel::clearAccountError,
+                        onOriginUpdated = viewModel::updateOrigin,
                     )
                 } else {
                     HomeScreen(
@@ -1078,7 +1079,11 @@ internal fun HomeScreen(
                 if (state.effectiveIntervalMinutes in 1 until 15) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Check-ins under 15 minutes run through a foreground service, so Android keeps a notification visible. Battery use rises.",
+                        if (state.motionState == "stationary" && state.activeIntervalMinutes > state.effectiveIntervalMinutes) {
+                            "Phone is stationary: slowing live check-ins from ${state.effectiveIntervalMinutes}m to ${state.activeIntervalMinutes}m until significant motion."
+                        } else {
+                            "Check-ins under 15 minutes run through a foreground service, so Android keeps a notification visible. Battery use rises."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Warning,
                     )
@@ -1164,6 +1169,11 @@ internal fun HomeScreen(
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                 )
                 InfoRow("Push wakeups", if (state.fcmActive) "Active (FCM)" else "Fallback poll")
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                )
+                InfoRow("Check-in", motionSummaryLabel(state))
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 15.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
@@ -1623,6 +1633,15 @@ private fun intervalLabel(minutes: Int): String = when (minutes) {
     else -> "Every $minutes minutes"
 }
 
+private fun motionSummaryLabel(state: BeaconState): String {
+    val active = everyMinutes(state.activeIntervalMinutes)
+    return when (state.motionState) {
+        "stationary" -> "Stationary ($active)"
+        "moving" -> "Moving ($active)"
+        else -> active.replaceFirstChar { it.uppercase() }
+    }
+}
+
 @Composable
 private fun LostScreen(
     state: BeaconState,
@@ -1800,6 +1819,11 @@ private fun LostStatusScreen(
                 InfoRow("Server", maskedHost(state.serverUrl))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
                 InfoRow("Push wakeups", if (state.fcmActive) "Active (FCM)" else "Fallback poll")
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                )
+                InfoRow("Check-in", motionSummaryLabel(state))
             }
         }
         Spacer(Modifier.height(20.dp))

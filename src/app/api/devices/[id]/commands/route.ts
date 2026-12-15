@@ -26,6 +26,7 @@ import {
   toCommandDto,
 } from "@/lib/data/devices";
 import { sendPushToDevice } from "@/lib/push";
+import { publishUserEvent } from "@/lib/live-events";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { assertTrustedOrigin, requestContext } from "@/lib/request";
 import { commandSchema } from "@/lib/validation";
@@ -128,6 +129,8 @@ export async function POST(
       userAgent: ctx.userAgent,
       metadata: { command: input.type },
     });
+
+    publishUserEvent(session.user.id, { kind: "command", deviceId: device.id });
 
     after(async () => {
       await sendPushToDevice({

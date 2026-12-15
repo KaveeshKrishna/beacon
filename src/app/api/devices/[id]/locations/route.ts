@@ -37,7 +37,11 @@ export async function GET(
     }
 
     const since = parsed.data.since ? new Date(parsed.data.since) : null;
-    if (since && (Number.isNaN(since.getTime()) || since.getTime() > Date.now() + 60_000)) {
+    // Allow up to 10 min clock-ahead skew matching device ingestion MAX_FUTURE_SKEW_MS.
+    if (
+      since &&
+      (Number.isNaN(since.getTime()) || since.getTime() > Date.now() + 10 * 60_000)
+    ) {
       throw new ApiError(422, "invalid_query", "Invalid since timestamp.");
     }
 

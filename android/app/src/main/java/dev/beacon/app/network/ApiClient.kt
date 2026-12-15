@@ -253,6 +253,7 @@ class ApiClient {
         appVersion: String? = null,
         androidVersion: String? = null,
         fcmToken: String? = null,
+        cadence: CadenceReport? = null,
     ): ApiResult<SyncResponse> = withContext(Dispatchers.IO) {
         val array = JSONArray()
         points.forEach(array::put)
@@ -261,6 +262,7 @@ class ApiClient {
             appVersion?.let { put("appVersion", it) }
             androidVersion?.let { put("androidVersion", it) }
             fcmToken?.let { put("fcmToken", it) }
+            cadence?.let { put("cadence", it.toJson()) }
         }
         when (val result = request("POST", serverUrl, "/api/device/locations", token, body)) {
             is RawResult.Failure -> result.toApiFailure()
@@ -287,6 +289,7 @@ class ApiClient {
         appVersion: String,
         androidVersion: String,
         fcmToken: String? = null,
+        cadence: CadenceReport? = null,
     ): ApiResult<HeartbeatResponse> = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             batteryLevel?.let { put("batteryLevel", it) }
@@ -296,6 +299,7 @@ class ApiClient {
             put("appVersion", appVersion)
             put("androidVersion", androidVersion)
             fcmToken?.let { put("fcmToken", it) }
+            cadence?.let { put("cadence", it.toJson()) }
         }
         when (val result = request("POST", serverUrl, "/api/device/heartbeat", token, body)) {
             is RawResult.Failure -> result.toApiFailure()
@@ -600,6 +604,8 @@ class ApiClient {
         }
         val battery = optInt("batteryLevel", -1)
         val charging = if (isNull("isCharging")) null else optBoolean("isCharging")
+        val staleAfter = optInt("staleAfterMinutes", -1)
+        val expectedInterval = optInt("expectedIntervalMinutes", -1)
         val lastSeen = parseMillis(optString("lastSeenAt")).takeIf { it > 0 }
         return LinkedDevice(
             id = id,
@@ -607,11 +613,22 @@ class ApiClient {
             model = model,
             status = status,
             presence = presence,
+            staleAfterMinutes = staleAfter.takeIf { it in 1..20_000 },
+            expectedIntervalMinutes = expectedInterval.takeIf { it in 1..1440 },
             batteryLevel = battery.takeIf { it in 0..100 },
             isCharging = charging,
             lastSeenAt = lastSeen,
             lastLocation = optJSONObject("lastLocation")?.toLinkedLocation(),
         )
+    }
+
+    private fun CadenceReport.toJson(): JSONObject = JSONObject().apply {
+        put("effectiveIntervalMinutes", effectiveIntervalMinutes)
+        put("cadenceMode", cadenceMode)
+        put("insideGeofence", insideGeofence)
+        if (insideGeofenceName != null) put("insideGeofenceName", insideGeofenceName)
+        else put("insideGeofenceName", JSONObject.NULL)
+        put("motionState", motionState)
     }
 
     private fun JSONObject.toLinkedLocation(): LinkedDeviceLocation? {

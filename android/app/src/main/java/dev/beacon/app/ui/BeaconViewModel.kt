@@ -30,8 +30,6 @@ import dev.beacon.app.update.UpdateInfo
 import dev.beacon.app.update.UpdateInstallStatus
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +39,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+
+private const val ORIGIN_MAX_AGE_MS = 10 * 60_000L
 
 data class PairingUiState(
     val busy: Boolean = false,
@@ -107,6 +107,7 @@ data class AccountUiState(
     val originLatitude: Double? = null,
     val originLongitude: Double? = null,
     val originAccuracyM: Double? = null,
+    val originUpdatedAtMs: Long? = null,
     val directionDeviceId: String? = null,
     val busy: String? = null,
     val error: String? = null,
@@ -521,6 +522,10 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
     fun loadLinkedDevices() {
         if (!_account.value.linked || _account.value.loading) return
         _account.update { it.copy(loading = true, error = null) }
+        val now = System.currentTimeMillis()
+        val currentOriginAge = _account.value.originUpdatedAtMs?.let { now - it } ?: Long.MAX_VALUE
+        val shouldSampleOrigin = _account.value.originLatitude == null || currentOriginAge > 60_000L
+
         viewModelScope.launch {
             val access = accountRepository.ensureAccess()
             if (access is ApiResult.Failure) {
@@ -528,23 +533,37 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             val session = (access as ApiResult.Success).value
-            val needOriginSample =
-                _account.value.directionDeviceId == null || _account.value.originLatitude == null
-            val (devicesResult, origin) = coroutineScope {
-                val devices = async {
-                    container.api.mobileDevices(session.serverUrl, session.accessToken)
-                }
-                val fix = async {
-                    if (!needOriginSample) return@async null
-                    try {
-                        container.sampler.collect(highAccuracy = true)
+
+            // Fetch linked devices without waiting for GPS sampling; origin fixes stream in asynchronously.
+            if (shouldSampleOrigin) {
+                val sampleStartedAt = System.currentTimeMillis()
+                val highAccuracy = _account.value.directionDeviceId != null
+                viewModelScope.launch(Dispatchers.Default) {
+                    val fix = try {
+                        container.sampler.collect(highAccuracy = highAccuracy)
                     } catch (_: Exception) {
                         null
                     }
+                    if (fix != null) {
+                        val recordedAt = System.currentTimeMillis()
+                        _account.update { state ->
+                            val existingAt = state.originUpdatedAtMs ?: 0L
+                            if (existingAt > sampleStartedAt && (state.originAccuracyM ?: Double.MAX_VALUE) <= fix.accuracyM) {
+                                state
+                            } else {
+                                state.copy(
+                                    originLatitude = fix.latitude,
+                                    originLongitude = fix.longitude,
+                                    originAccuracyM = fix.accuracyM,
+                                    originUpdatedAtMs = recordedAt,
+                                )
+                            }
+                        }
+                    }
                 }
-                devices.await() to fix.await()
             }
-            when (devicesResult) {
+
+            when (val devicesResult = container.api.mobileDevices(session.serverUrl, session.accessToken)) {
                 is ApiResult.Failure -> {
                     if (devicesResult.kind == FailureKind.UNAUTHORIZED) {
                         container.prefs.mobileSession = null
@@ -560,20 +579,36 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 is ApiResult.Success -> {
+                    val checkTime = System.currentTimeMillis()
                     _account.update {
+                        val originFresh = it.originUpdatedAtMs != null &&
+                            checkTime - it.originUpdatedAtMs <= ORIGIN_MAX_AGE_MS
                         it.copy(
                             loading = false,
                             error = null,
                             devices = devicesResult.value.devices,
                             currentDeviceId = devicesResult.value.currentDeviceId
                                 .ifBlank { session.deviceId },
-                            originLatitude = origin?.latitude ?: it.originLatitude,
-                            originLongitude = origin?.longitude ?: it.originLongitude,
-                            originAccuracyM = origin?.accuracyM ?: it.originAccuracyM,
+                            originLatitude = if (originFresh) it.originLatitude else null,
+                            originLongitude = if (originFresh) it.originLongitude else null,
+                            originAccuracyM = if (originFresh) it.originAccuracyM else null,
+                            originUpdatedAtMs = if (originFresh) it.originUpdatedAtMs else null,
                         )
                     }
                 }
             }
+        }
+    }
+
+    fun updateOrigin(latitude: Double, longitude: Double, accuracyM: Double?) {
+        val now = System.currentTimeMillis()
+        _account.update {
+            it.copy(
+                originLatitude = latitude,
+                originLongitude = longitude,
+                originAccuracyM = accuracyM,
+                originUpdatedAtMs = now,
+            )
         }
     }
 

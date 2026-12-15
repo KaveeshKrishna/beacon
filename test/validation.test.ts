@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   commandAckSchema,
   commandSchema,
+  deviceUpdateSchema,
   heartbeatSchema,
   locationBatchSchema,
 } from "@/lib/validation";
@@ -26,11 +27,26 @@ describe("device and command validation", () => {
       appVersion: "0.2.1",
       androidVersion: "15",
       fcmToken: "dE_9Ab:APA91bExample_Token-1234",
+      cadence: {
+        effectiveIntervalMinutes: 60,
+        cadenceMode: "automatic",
+        insideGeofence: true,
+        insideGeofenceName: "Home",
+        motionState: "stationary",
+      },
     });
 
     expect(parsed.simState).toBe("READY");
     expect(parsed.appVersion).toBe("0.2.1");
     expect(parsed.fcmToken).toBe("dE_9Ab:APA91bExample_Token-1234");
+    expect(parsed.cadence?.effectiveIntervalMinutes).toBe(60);
+    expect(parsed.cadence?.insideGeofenceName).toBe("Home");
+
+    const patch = deviceUpdateSchema.parse({
+      offlineAlertMode: "fixed",
+      offlineAlertMinutes: 30,
+    });
+    expect(patch.offlineAlertMode).toBe("fixed");
   });
 
   it("rejects malformed or oversized fcmToken values", () => {

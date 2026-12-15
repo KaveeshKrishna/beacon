@@ -99,16 +99,7 @@ export function formatRelative(
   return formatter.format(Math.round(seconds / 2_592_000), "month");
 }
 
-export function deviceStatus(
-  lastSeenAt: Date | string | null | undefined,
-  now = Date.now(),
-): "online" | "stale" | "offline" {
-  if (!lastSeenAt) return "offline";
-  const ageMinutes = (now - new Date(lastSeenAt).getTime()) / 60_000;
-  if (ageMinutes <= 10) return "online";
-  if (ageMinutes <= 24 * 60) return "stale";
-  return "offline";
-}
+export { deviceStatus } from "@/lib/presence";
 
 export function providerLabel(provider: string): string {
   const normalized = provider.toLowerCase();

@@ -16,6 +16,10 @@ import { GeofencesTab } from "@/components/app/device/geofences-tab";
 import { CommandsTab } from "@/components/app/device/commands-tab";
 import { PhotosTab } from "@/components/app/device/photos-tab";
 import { DeviceSettingsTab } from "@/components/app/device/settings-tab";
+import {
+  useRefreshLiveDevices,
+  useSubscribeLiveEvents,
+} from "@/components/app/live-app-provider";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch, errorMessage } from "@/lib/client-api";
@@ -27,8 +31,7 @@ import type {
   LocationDto,
 } from "@/lib/data/devices";
 import type { DevicePhotoDto } from "@/lib/data/photos";
-import type { CommandType } from "@/lib/constants";
-import type { LocationRange } from "@/lib/constants";
+import { LOCATION_RANGE_HOURS, type CommandType, type LocationRange } from "@/lib/constants";
 
 export type DeviceTab =
   | "overview"
@@ -55,39 +58,48 @@ export function DeviceDetail({
     points: LocationDto[];
     geofences: GeofenceDto[];
     commands: CommandDto[];
+    photosCount: number;
     range: LocationRange;
   };
   timezone: string;
   initialTab: DeviceTab;
 }) {
   const { push } = useToast();
+  const refreshLiveDevices = useRefreshLiveDevices();
   const [tab, setTab] = useState<DeviceTab>(initialTab);
   const [summary, setSummary] = useState(initial.summary);
   const [points, setPoints] = useState(initial.points);
   const [geofences, setGeofences] = useState(initial.geofences);
   const [commands, setCommands] = useState(initial.commands);
   const [photos, setPhotos] = useState<DevicePhotoDto[]>([]);
+  const [photosCount, setPhotosCount] = useState(initial.photosCount);
   const [photosLoading, setPhotosLoading] = useState(false);
   const [photosError, setPhotosError] = useState<string | null>(null);
   const [range, setRange] = useState<LocationRange>(initial.range);
   const [sending, setSending] = useState<CommandType | null>(null);
+  const [burstActive, setBurstActive] = useState(false);
   const pointsRef = useRef(points);
+  const mountedRangeRef = useRef(initial.range);
+  const locationsInFlightRef = useRef(false);
+  const commandsInFlightRef = useRef(false);
+  const geofencesInFlightRef = useRef(false);
+  const burstUntilRef = useRef(0);
+  const rangeHours = LOCATION_RANGE_HOURS[range];
+  const deviceId = initial.summary.id;
 
   useEffect(() => {
     pointsRef.current = points;
   }, [points]);
 
-  useEffect(() => {
-    let cancelled = false;
-    let first = true;
-    let inFlight = false;
-
-    async function load() {
-      if (inFlight || document.visibilityState === "hidden") return;
-      inFlight = true;
+  const loadLocations = useCallback(
+    async (fullRange = false) => {
+      if (locationsInFlightRef.current || document.visibilityState === "hidden") {
+        return;
+      }
+      locationsInFlightRef.current = true;
       const current = pointsRef.current;
       const since =
-        !first && current.length > 0
+        !fullRange && current.length > 0
           ? current[current.length - 1]?.recordedAt
           : null;
       try {
@@ -95,78 +107,71 @@ export function DeviceDetail({
           points: LocationDto[];
           summary: DeviceSummary;
         }>(
-          `/api/devices/${initial.summary.id}/locations?range=${range}${
+          `/api/devices/${deviceId}/locations?range=${range}${
             since ? `&since=${encodeURIComponent(since)}` : ""
           }`,
         );
-        if (cancelled) return;
         setSummary(data.summary);
         if (since) {
+          const cutoff = Date.now() - rangeHours * 3_600_000;
           setPoints((existing) => {
             const byId = new Map(existing.map((point) => [point.id, point]));
             data.points.forEach((point) => byId.set(point.id, point));
-            return [...byId.values()].sort(
-              (left, right) =>
-                new Date(left.recordedAt).getTime() -
-                new Date(right.recordedAt).getTime(),
-            );
+            return [...byId.values()]
+              .filter((point) => new Date(point.recordedAt).getTime() >= cutoff)
+              .sort(
+                (left, right) =>
+                  new Date(left.recordedAt).getTime() -
+                  new Date(right.recordedAt).getTime(),
+              )
+              .slice(-1500);
           });
         } else {
           setPoints(data.points);
         }
-        first = false;
       } catch {
         // Polling failures are silent; the next tick retries.
       } finally {
-        inFlight = false;
+        locationsInFlightRef.current = false;
       }
-    }
+    },
+    [deviceId, range, rangeHours],
+  );
 
-    function onVisible() {
-      if (document.visibilityState === "visible") void load();
+  const loadCommands = useCallback(async () => {
+    if (commandsInFlightRef.current || document.visibilityState === "hidden") {
+      return;
     }
-
-    void load();
-    const timer = window.setInterval(load, 20_000);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [initial.summary.id, range]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let inFlight = false;
-    const deviceId = initial.summary.id;
-    async function loadCommands() {
-      if (inFlight || document.visibilityState === "hidden") return;
-      inFlight = true;
-      try {
-        const data = await apiFetch<{ commands: CommandDto[] }>(
-          `/api/devices/${deviceId}/commands`,
-        );
-        if (!cancelled) setCommands(data.commands);
-      } catch {
-        // Keep the last known list.
-      } finally {
-        inFlight = false;
-      }
+    commandsInFlightRef.current = true;
+    try {
+      const data = await apiFetch<{ commands: CommandDto[] }>(
+        `/api/devices/${deviceId}/commands`,
+      );
+      setCommands(data.commands);
+      return data.commands;
+    } catch {
+      return null;
+    } finally {
+      commandsInFlightRef.current = false;
     }
-    function onVisible() {
-      if (document.visibilityState === "visible") void loadCommands();
-    }
-    const timer = window.setInterval(loadCommands, 25_000);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [initial.summary.id]);
+  }, [deviceId]);
 
-  const deviceId = initial.summary.id;
+  const loadGeofences = useCallback(async () => {
+    if (geofencesInFlightRef.current || document.visibilityState === "hidden") {
+      return;
+    }
+    geofencesInFlightRef.current = true;
+    try {
+      const data = await apiFetch<{ geofences: GeofenceDto[] }>(
+        `/api/devices/${deviceId}/geofences`,
+      );
+      setGeofences(data.geofences);
+    } catch {
+      // Keep last known fences.
+    } finally {
+      geofencesInFlightRef.current = false;
+    }
+  }, [deviceId]);
 
   const fetchPhotos = useCallback(async () => {
     const data = await apiFetch<{ photos: DevicePhotoDto[] }>(
@@ -178,8 +183,88 @@ export function DeviceDetail({
   const loadPhotos = useCallback(async () => {
     const fetched = await fetchPhotos();
     setPhotos(fetched);
+    setPhotosCount(fetched.length);
     setPhotosError(null);
   }, [fetchPhotos]);
+
+  useEffect(() => {
+    if (mountedRangeRef.current !== range) {
+      mountedRangeRef.current = range;
+      setPoints([]);
+      void loadLocations(true);
+    }
+  }, [range, loadLocations]);
+
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === "visible") {
+        void loadLocations(true);
+        void loadCommands();
+        void loadGeofences();
+      }
+    }
+
+    const locTimer = window.setInterval(() => {
+      void loadLocations(false);
+    }, 20_000);
+    const cmdTimer = window.setInterval(() => {
+      void loadCommands();
+      void loadGeofences();
+    }, 25_000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      window.clearInterval(locTimer);
+      window.clearInterval(cmdTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [loadLocations, loadCommands, loadGeofences]);
+
+  useEffect(() => {
+    if (!burstActive) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() > burstUntilRef.current) {
+        setBurstActive(false);
+        return;
+      }
+      if (document.visibilityState === "hidden") return;
+      void (async () => {
+        const [latestCmds] = await Promise.all([
+          loadCommands(),
+          loadLocations(true),
+          loadGeofences(),
+        ]);
+        void refreshLiveDevices();
+        const hasActiveCommand = latestCmds?.some(
+          (cmd) => cmd.status === "pending" || cmd.status === "delivered",
+        );
+        if (latestCmds && !hasActiveCommand) {
+          burstUntilRef.current = 0;
+          setBurstActive(false);
+        }
+      })();
+    }, 2_500);
+    return () => window.clearInterval(timer);
+  }, [burstActive, loadCommands, loadLocations, loadGeofences, refreshLiveDevices]);
+
+  useSubscribeLiveEvents((event) => {
+    if (event.deviceId && event.deviceId !== deviceId) return;
+    if (event.kind === "device") {
+      void loadLocations(true);
+      void loadGeofences();
+    } else if (event.kind === "command") {
+      void loadCommands();
+      void loadLocations(true);
+      burstUntilRef.current = 0;
+      setBurstActive(false);
+    } else if (event.kind === "geofence") {
+      void loadGeofences();
+    } else if (event.kind === "photo") {
+      void loadPhotos();
+      void loadCommands();
+    }
+  });
 
   useEffect(() => {
     if (tab !== "photos") return;
@@ -195,6 +280,7 @@ export function DeviceDetail({
         const fetched = await fetchPhotos();
         if (!cancelled) {
           setPhotos(fetched);
+          setPhotosCount(fetched.length);
           setPhotosError(null);
           first = false;
         }
@@ -240,6 +326,8 @@ export function DeviceDetail({
         },
       );
       setCommands((current) => [data.command, ...current]);
+      burstUntilRef.current = Date.now() + 30_000;
+      setBurstActive(true);
       if (type === "LOST_MODE_ON") {
         setSummary((current) => ({
           ...current,
@@ -254,14 +342,17 @@ export function DeviceDetail({
           lostModeAt: null,
         }));
       }
+      void refreshLiveDevices();
       push({
         title: `${data.label} queued`,
         description:
           type === "CAPTURE_PHOTO"
             ? "Open Beacon on the device to take the photo. The encrypted upload will appear on the Photos tab."
-            : summary.presence === "online"
-              ? "The device will act on its next check-in."
-              : "The command is stored until the device reconnects.",
+            : summary.pushEnabled
+              ? "Firebase wakeup sent. Waiting for live response…"
+              : summary.presence === "online"
+                ? "The device will act on its next check-in."
+                : "The command is stored until the device reconnects.",
         tone: "success",
       });
       return true;
@@ -332,7 +423,7 @@ export function DeviceDetail({
           const active = tab === item.id;
           const count =
             item.id === "photos"
-              ? photos.length
+              ? photosCount
               : item.id === "geofences"
                 ? geofences.length
                 : item.id === "commands"
@@ -367,7 +458,10 @@ export function DeviceDetail({
 
       {tab === "overview" ? (
         <DeviceOverview
+          commandBurstActive={burstActive}
           geofences={geofences}
+          latestCommand={commands[0] ?? null}
+          onOpenCommands={() => setTab("commands")}
           points={points}
           range={range}
           sending={sending}

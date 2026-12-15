@@ -29,6 +29,7 @@ enum class SyncTrigger {
     MANUAL,
     LIVE,
     COMMAND_POLL,
+    COMMAND_URGENT,
     FENCE_VERIFY,
     LAST_GASP,
 }
@@ -66,6 +67,7 @@ class SyncEngine(
         var point = providedPoint
         if (point == null &&
             trigger != SyncTrigger.COMMAND_POLL &&
+            trigger != SyncTrigger.COMMAND_URGENT &&
             sampler.hasForegroundPermission()
         ) {
             point = try {
@@ -80,7 +82,29 @@ class SyncEngine(
                 null
             }
         }
+        val status = DeviceStatusReader.read(context)
         if (point != null) {
+            if (!point.isMocked && trigger != SyncTrigger.LAST_GASP) {
+                prefs.recordStationaryFix(
+                    latitude = point.latitude,
+                    longitude = point.longitude,
+                    speedMps = point.speedMps,
+                    recordedAtMs = point.recordedAt,
+                    accuracyM = point.accuracyM,
+                )
+            }
+            val earlyFenceDecision = prefs.observeGeofence(
+                latitude = point.latitude,
+                longitude = point.longitude,
+                accuracyM = point.accuracyM,
+                recordedAt = point.recordedAt,
+            )
+            if (earlyFenceDecision.reason == GeofenceDecisionReason.PENDING &&
+                prefs.instantFenceAlerts &&
+                !TrackingScheduler.shouldRunForegroundService(prefs)
+            ) {
+                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L, forceFresh = true)
+            }
             val signature = "${point.recordedAt}|${point.latitude}|${point.longitude}|${point.accuracyM}"
             if (prefs.lastQueuedFixSignature != signature) {
                 queue.enqueue(point)
@@ -88,12 +112,16 @@ class SyncEngine(
             }
         }
 
-        val status = DeviceStatusReader.read(context)
         val hasInternet = DeviceStatusReader.hasInternet(context)
         val commands = loadPersistedCommands().toMutableList()
         var config: DeviceConfig? = null
         var networkFailure = !hasInternet
-        var retry = false
+        var retry = !hasInternet && (
+            trigger == SyncTrigger.COMMAND_POLL ||
+                trigger == SyncTrigger.COMMAND_URGENT ||
+                trigger == SyncTrigger.MANUAL ||
+                trigger == SyncTrigger.FENCE_VERIFY
+            )
         var sentSomething = false
         var droppedCount = 0
         var droppedMessage: String? = null
@@ -148,6 +176,7 @@ class SyncEngine(
                         appVersion = BuildConfig.VERSION_NAME,
                         androidVersion = android.os.Build.VERSION.RELEASE,
                         fcmToken = pendingFcm,
+                        cadence = prefs.cadenceReport(status.isCharging),
                     )
                 ) {
                     is ApiResult.Success -> {
@@ -184,7 +213,7 @@ class SyncEngine(
             // single request.
             if (!retry &&
                 !sentSomething &&
-                trigger == SyncTrigger.COMMAND_POLL
+                (trigger == SyncTrigger.COMMAND_POLL || trigger == SyncTrigger.COMMAND_URGENT)
             ) {
                 when (
                     val result = api.fetchCommands(
@@ -341,6 +370,7 @@ class SyncEngine(
                 appVersion = BuildConfig.VERSION_NAME,
                 androidVersion = android.os.Build.VERSION.RELEASE,
                 fcmToken = fcmToSend,
+                cadence = prefs.cadenceReport(status.isCharging),
             )
         ) {
             is ApiResult.Success -> {

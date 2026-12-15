@@ -10,8 +10,8 @@ Deploying this lightweight Worker on `<your-domain>/api/device/*` solves that:
    - Failover routes (`POST /api/device/locations`, `POST /api/device/heartbeat`, `GET /api/device/commands`, `POST /api/device/commands/ack`) proxy to your home VPS with a `6.5 s` timeout and fail over only on origin timeouts / `502..530` outages.
    - All other `/api/device/*` routes (`/pair`, `/photos`, `/geofences`, `/unpair`, `/reconnect/*`) stream straight through untouched so photo uploads and pairing requests are never buffered or cut short.
 2. **During a home outage (HTTP 502/503/52x or timeout):** The Worker falls back directly to Neon DB via HTTP (`@neondatabase/serverless`) using standard `{ ok: true, data }` / `{ ok: false, error }` envelopes for:
-   - `POST /api/device/locations` — persists location batches into `locations`, evaluates shared geofence state (inserting `geofence_events` with `notified_at = NULL` so the VPS maintenance job dispatches emails once connectivity returns), and clears resolved offline alerts
-   - `POST /api/device/heartbeat` — updates `devices.last_seen_at`, telemetry, and resolves offline alerts
+   - `POST /api/device/locations` — persists location batches into `locations`, persists optional `cadence` snapshots into `devices.config` so presence and adaptive offline alerts remain accurate across failover, evaluates shared geofence state (inserting `geofence_events` with `notified_at = NULL` so the VPS maintenance job dispatches emails once connectivity returns), and clears resolved offline alerts
+   - `POST /api/device/heartbeat` — updates `devices.last_seen_at`, telemetry, `devices.config.cadence`, and resolves offline alerts
    - `GET /api/device/commands` — delivers pending dashboard commands in creation order
    - `POST /api/device/commands/ack` — marks delivered commands completed/failed/unsupported and returns runtime config cleanly without dropping queued commands
 

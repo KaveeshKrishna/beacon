@@ -35,6 +35,8 @@ export async function GET(request: NextRequest) {
         model: device.model,
         status: device.status,
         presence: device.presence,
+        staleAfterMinutes: device.onlineWindowMinutes,
+        expectedIntervalMinutes: device.expectedIntervalMinutes,
         batteryLevel: device.batteryLevel,
         isCharging: device.isCharging,
         lastSeenAt: device.lastSeenAt,

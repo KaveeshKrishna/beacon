@@ -181,6 +181,8 @@ private class FindMyMapController {
     private var hasFramed = false
     private var framedTargetLat = 0.0
     private var framedTargetLon = 0.0
+    private var framedOriginLat = 0.0
+    private var framedOriginLon = 0.0
     private var framedWithOrigin = false
 
     fun dispose() {
@@ -315,15 +317,21 @@ private class FindMyMapController {
         }
 
         val originJustAppeared = origin != null && !framedWithOrigin
+        val originMoved =
+            origin != null &&
+                framedWithOrigin &&
+                (abs(origin.lat - framedOriginLat) > 0.001 || abs(origin.lon - framedOriginLon) > 0.001)
         val targetMoved =
             !hasFramed ||
                 abs(target.lat - framedTargetLat) > 0.0003 ||
                 abs(target.lon - framedTargetLon) > 0.0003
-        if (!originJustAppeared && !targetMoved) return
+        if (!originJustAppeared && !originMoved && !targetMoved) return
 
         hasFramed = true
         framedTargetLat = target.lat
         framedTargetLon = target.lon
+        framedOriginLat = origin?.lat ?: 0.0
+        framedOriginLon = origin?.lon ?: 0.0
         framedWithOrigin = origin != null
 
         val mapInstance = map ?: return

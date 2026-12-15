@@ -2,6 +2,9 @@ package dev.beacon.app.core
 
 import android.content.Context
 import androidx.core.content.edit
+import dev.beacon.app.location.StationaryMath
+import dev.beacon.app.location.StationaryState
+import dev.beacon.app.network.CadenceReport
 
 data class Pairing(
     val deviceId: String,
@@ -329,6 +332,100 @@ class AppPreferences(context: Context) {
             outsideOverride = outsideGeofenceMinutes,
             insideOverride = insideGeofenceMinutes,
         )
+    }
+
+    fun activeIntervalMinutes(isCharging: Boolean? = null): Int =
+        StationaryMath.effectiveIntervalMinutes(
+            baseIntervalMinutes = effectiveIntervalMinutes(),
+            lostMode = lostMode,
+            isCharging = isCharging,
+            stationary = isStationary,
+        )
+
+    fun motionStateLabel(): String =
+        StationaryMath.motionStateLabel(
+            stationary = isStationary,
+            hasSample = stationaryState.anchorAtMs > 0L,
+        )
+
+    fun cadenceReport(isCharging: Boolean? = null): CadenceReport {
+        val insideName = insideGeofenceName
+        val inside = insideName != null
+        val mode = when {
+            lostMode -> "lost"
+            syncIntervalMinutes > 0 -> "fixed"
+            else -> "automatic"
+        }
+        return CadenceReport(
+            effectiveIntervalMinutes = activeIntervalMinutes(isCharging),
+            cadenceMode = mode,
+            insideGeofence = inside,
+            insideGeofenceName = insideName,
+            motionState = motionStateLabel(),
+        )
+    }
+
+    var isStationary: Boolean
+        get() = prefs.getBoolean(KEY_STATIONARY, false)
+        private set(value) = prefs.edit { putBoolean(KEY_STATIONARY, value) }
+
+    val stationaryState: StationaryState
+        get() {
+            val hasLat = prefs.contains(KEY_STATIONARY_LAT)
+            val hasLon = prefs.contains(KEY_STATIONARY_LON)
+            val lat = if (hasLat) Double.fromBits(prefs.getLong(KEY_STATIONARY_LAT, 0L)) else null
+            val lon = if (hasLon) Double.fromBits(prefs.getLong(KEY_STATIONARY_LON, 0L)) else null
+            return StationaryState(
+                anchorLat = lat?.takeIf { it.isFinite() },
+                anchorLon = lon?.takeIf { it.isFinite() },
+                anchorAtMs = prefs.getLong(KEY_STATIONARY_AT, 0L),
+                consecutiveFixes = prefs.getInt(KEY_STATIONARY_COUNT, 0),
+                isStationary = prefs.getBoolean(KEY_STATIONARY, false),
+            )
+        }
+
+    @Synchronized
+    fun recordStationaryFix(
+        latitude: Double,
+        longitude: Double,
+        speedMps: Float?,
+        recordedAtMs: Long,
+        accuracyM: Double,
+    ): Boolean {
+        val next = StationaryMath.evaluateSample(
+            current = stationaryState,
+            latitude = latitude,
+            longitude = longitude,
+            speedMps = speedMps,
+            recordedAtMs = recordedAtMs,
+            accuracyM = accuracyM,
+        )
+        saveStationaryState(next)
+        return next.isStationary
+    }
+
+    @Synchronized
+    fun markDeviceMoved(): Boolean {
+        val current = stationaryState
+        if (!current.isStationary && current.consecutiveFixes <= 1 && current.anchorLat == null) {
+            return false
+        }
+        val wasStationary = current.isStationary
+        saveStationaryState(StationaryState())
+        return wasStationary
+    }
+
+    private fun saveStationaryState(state: StationaryState) {
+        prefs.edit {
+            if (state.anchorLat == null) remove(KEY_STATIONARY_LAT)
+            else putLong(KEY_STATIONARY_LAT, state.anchorLat.toRawBits())
+            if (state.anchorLon == null) remove(KEY_STATIONARY_LON)
+            else putLong(KEY_STATIONARY_LON, state.anchorLon.toRawBits())
+            if (state.anchorAtMs <= 0L) remove(KEY_STATIONARY_AT)
+            else putLong(KEY_STATIONARY_AT, state.anchorAtMs)
+            putInt(KEY_STATIONARY_COUNT, state.consecutiveFixes)
+            putBoolean(KEY_STATIONARY, state.isStationary)
+        }
     }
 
     fun automaticInsideMinutes(): Int =
@@ -737,5 +834,10 @@ class AppPreferences(context: Context) {
         const val KEY_PHOTO_COMMAND = "pending_photo_command"
         const val KEY_PHOTO_EXPIRES = "pending_photo_expires"
         const val KEY_SEQUENCE = "sequence"
+        const val KEY_STATIONARY_LAT = "stationary_anchor_lat_bits"
+        const val KEY_STATIONARY_LON = "stationary_anchor_lon_bits"
+        const val KEY_STATIONARY_AT = "stationary_anchor_at"
+        const val KEY_STATIONARY_COUNT = "stationary_fix_count"
+        const val KEY_STATIONARY = "stationary_flag"
     }
 }

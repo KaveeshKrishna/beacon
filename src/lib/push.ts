@@ -12,6 +12,8 @@ import { logger } from "@/lib/logger";
 
 type CachedToken = { accessToken: string; expiresAt: number };
 let cachedToken: CachedToken | null = null;
+const lastConfigPushByDevice = new Map<string, number>();
+const CONFIG_PUSH_COOLDOWN_MS = 8_000;
 
 function base64url(value: string | Buffer): string {
   return Buffer.from(value).toString("base64url");
@@ -80,11 +82,12 @@ async function getAccessToken(): Promise<string | null> {
   return cachedToken.accessToken;
 }
 
-export async function sendPushToDevice(input: {
+async function sendFcmDataMessage(input: {
   deviceId: string;
   fcmTokenEnc: string | null;
-  commandId: string;
-  type: string;
+  priority: "high" | "normal";
+  ttlSeconds: number;
+  data: Record<string, string>;
 }): Promise<boolean> {
   const env = getEnv();
   if (!env.FCM_PROJECT_ID || !input.fcmTokenEnc) return false;
@@ -106,14 +109,10 @@ export async function sendPushToDevice(input: {
         body: JSON.stringify({
           message: {
             token,
-            data: {
-              type: "command",
-              commandId: input.commandId,
-              commandType: input.type,
-            },
+            data: input.data,
             android: {
-              priority: "high",
-              ttl: "3600s",
+              priority: input.priority,
+              ttl: `${input.ttlSeconds}s`,
             },
           },
         }),
@@ -143,4 +142,50 @@ export async function sendPushToDevice(input: {
     logger.error("push", "FCM send threw", error);
     return false;
   }
+}
+
+export async function sendPushToDevice(input: {
+  deviceId: string;
+  fcmTokenEnc: string | null;
+  commandId: string;
+  type: string;
+}): Promise<boolean> {
+  return sendFcmDataMessage({
+    deviceId: input.deviceId,
+    fcmTokenEnc: input.fcmTokenEnc,
+    priority: "high",
+    ttlSeconds: 3600,
+    data: {
+      type: "command",
+      commandId: input.commandId,
+      commandType: input.type,
+    },
+  });
+}
+
+/**
+ * Normal-priority nudge after dashboard settings or geofence edits so the
+ * device refreshes its runtime config without consuming high-priority quota.
+ */
+export async function sendConfigSyncPush(input: {
+  deviceId: string;
+  fcmTokenEnc: string | null;
+  reason: "settings" | "geofence";
+}): Promise<boolean> {
+  if (!input.fcmTokenEnc) return false;
+  const now = Date.now();
+  const prev = lastConfigPushByDevice.get(input.deviceId) ?? 0;
+  if (now - prev < CONFIG_PUSH_COOLDOWN_MS) return false;
+  lastConfigPushByDevice.set(input.deviceId, now);
+
+  return sendFcmDataMessage({
+    deviceId: input.deviceId,
+    fcmTokenEnc: input.fcmTokenEnc,
+    priority: "normal",
+    ttlSeconds: 1800,
+    data: {
+      type: "config_sync",
+      reason: input.reason,
+    },
+  });
 }

@@ -22,6 +22,7 @@ import {
   type GeofenceStateSnapshot,
 } from "@/lib/geofence-state";
 import { logger } from "@/lib/logger";
+import { resolvePresenceWindows } from "@/lib/presence";
 
 type AlertField = "lowBatteryAt" | "offlineAt" | "simChangeAt";
 
@@ -454,7 +455,9 @@ export async function sendOfflineAlerts(): Promise<number> {
   for (const { device, user } of rows) {
     if (!user.notifyOffline) continue;
     if (!device.lastSeenAt) continue;
-    const thresholdMinutes = device.config?.offlineAlertMinutes ?? 45;
+    const thresholdMinutes = resolvePresenceWindows(
+      device.config,
+    ).effectiveOfflineAlertMinutes;
     if (now - device.lastSeenAt.getTime() < thresholdMinutes * 60_000) {
       continue;
     }

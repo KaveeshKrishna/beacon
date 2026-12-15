@@ -25,6 +25,8 @@ import {
   maybeSendSimChangeAlert,
 } from "@/lib/notifications";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { publishUserEvent } from "@/lib/live-events";
+import { mergeDeviceCadence, resolvePresenceWindows } from "@/lib/presence";
 import { requestContext } from "@/lib/request";
 import { locationBatchSchema } from "@/lib/validation";
 
@@ -146,8 +148,22 @@ export async function POST(request: NextRequest) {
       latestRecordedAt.getTime() > device.lastLocationAt.getTime();
 
     const nextUpdatedAt = new Date();
+    const cleanedFenceName =
+      input.cadence?.insideGeofenceName === undefined ||
+      input.cadence?.insideGeofenceName === null
+        ? input.cadence?.insideGeofenceName
+        : stripControlCharacters(input.cadence.insideGeofenceName, 60) || null;
+    const nextConfig = input.cadence
+      ? mergeDeviceCadence(
+          device.config,
+          { ...input.cadence, insideGeofenceName: cleanedFenceName },
+          nextUpdatedAt,
+        )
+      : device.config;
+
     const devicePatch = {
       lastSeenAt: nextUpdatedAt,
+      ...(input.cadence ? { config: nextConfig } : {}),
       ...(newerThanLastFix
         ? {
             lastLocationAt: latestRecordedAt,
@@ -173,6 +189,7 @@ export async function POST(request: NextRequest) {
       claimPendingCommands(device.id),
       deviceRuntimeConfig({
         ...device,
+        config: nextConfig,
         simState: nextSimState ?? device.simState,
         batteryLevel: newerThanLastFix
           ? (latest.batteryLevel ?? device.batteryLevel)
@@ -183,10 +200,13 @@ export async function POST(request: NextRequest) {
       }),
     ]);
 
-    const offlineMinutes = device.config?.offlineAlertMinutes ?? 45;
+    const offlineMinutes =
+      resolvePresenceWindows(nextConfig).effectiveOfflineAlertMinutes;
     const mightHaveOfflineAlert =
       !device.lastSeenAt ||
       now - device.lastSeenAt.getTime() >= Math.max(5, offlineMinutes - 5) * 60_000;
+
+    publishUserEvent(device.userId, { kind: "device", deviceId: device.id });
 
     if (newlyInsertedFixes.length > 0 || simChanged || mightHaveOfflineAlert) {
       after(async () => {

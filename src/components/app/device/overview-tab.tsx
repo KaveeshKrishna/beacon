@@ -26,8 +26,10 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import type { CommandType, LocationRange } from "@/lib/constants";
+import { COMMAND_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/cn";
 import type {
+  CommandDto,
   DeviceSummary,
   GeofenceDto,
   LocationDto,
@@ -58,6 +60,9 @@ export function DeviceOverview({
   range,
   timezone,
   sending,
+  latestCommand = null,
+  commandBurstActive = false,
+  onOpenCommands,
   onRangeChange,
   onSendCommand,
 }: {
@@ -67,6 +72,9 @@ export function DeviceOverview({
   range: LocationRange;
   timezone: string;
   sending: CommandType | null;
+  latestCommand?: CommandDto | null;
+  commandBurstActive?: boolean;
+  onOpenCommands?: () => void;
   onRangeChange: (range: LocationRange) => void;
   onSendCommand: (
     type: CommandType,
@@ -418,13 +426,43 @@ export function DeviceOverview({
               />
               <TelemetryRow
                 icon={Smartphone}
-                label="Paired"
-                value={formatDateTime(summary.pairedAt, timezone)}
+                label="Check-in cadence"
+                value={
+                  summary.expectedIntervalMinutes
+                    ? `Every ${summary.expectedIntervalMinutes} min${
+                        summary.insideGeofence && summary.insideGeofenceName
+                          ? ` · Inside ${summary.insideGeofenceName}`
+                          : summary.insideGeofence === false
+                            ? summary.motionState === "stationary"
+                              ? " · Stationary"
+                              : summary.motionState === "moving"
+                                ? " · Moving"
+                                : " · Outside fences"
+                            : ""
+                      }`
+                    : "Not reported yet"
+                }
+              />
+              <TelemetryRow
+                icon={BellRing}
+                label="Push wakeups"
+                value={summary.pushEnabled ? "FCM active" : "Polling fallback"}
               />
               <TelemetryRow
                 icon={RefreshCw}
                 label="Offline alert"
-                value={`${summary.offlineAlertMinutes} min`}
+                value={`${summary.effectiveOfflineAlertMinutes} min${
+                  summary.offlineAlertMode === "fixed"
+                    ? " (fixed)"
+                    : summary.effectiveOfflineAlertMinutes > summary.offlineAlertMinutes
+                      ? " (adaptive)"
+                      : ""
+                }`}
+              />
+              <TelemetryRow
+                icon={Smartphone}
+                label="Paired"
+                value={formatDateTime(summary.pairedAt, timezone)}
               />
             </div>
             {latest?.isMocked ? (
@@ -441,7 +479,15 @@ export function DeviceOverview({
           <section className="card">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <h2 className="text-[12.5px] font-semibold">Remote actions</h2>
-              <span className="mono text-[9.5px] text-faint">queued</span>
+              <span className="mono text-[9.5px] text-faint">
+                {commandBurstActive
+                  ? "waiting…"
+                  : latestCommand
+                    ? latestCommand.status
+                    : summary.pushEnabled
+                      ? "fcm ready"
+                      : "polling"}
+              </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5 p-3">
               <ActionButton
@@ -507,13 +553,47 @@ export function DeviceOverview({
             </div>
           </section>
 
+          {latestCommand ? (
+            <section className="card px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-ink">
+                  {COMMAND_LABELS[latestCommand.type as CommandType] ?? latestCommand.type}
+                </p>
+                <span
+                  className={cn(
+                    "mono text-[9.5px] uppercase tracking-[0.08em]",
+                    latestCommand.status === "completed"
+                      ? "text-positive"
+                      : latestCommand.status === "failed" ||
+                          latestCommand.status === "unsupported"
+                        ? "text-danger"
+                        : "text-warning",
+                  )}
+                >
+                  {latestCommand.status} ·{" "}
+                  {formatRelative(
+                    latestCommand.completedAt ??
+                      latestCommand.deliveredAt ??
+                      latestCommand.createdAt,
+                  )}
+                </span>
+              </div>
+              {latestCommand.result &&
+              typeof latestCommand.result.message === "string" ? (
+                <p className="mt-1 text-[10.5px] leading-4 text-muted">
+                  {latestCommand.result.message}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+
           <section className="card px-4 py-3.5">
             <div className="flex items-start gap-2">
               <Radio className="mt-0.5 size-3.5 shrink-0 text-faint" />
               <p className="text-[10.5px] leading-[1.6] text-faint">
-                Commands are delivered when the app next checks in or receives a
-                push. They expire after 24 hours. A queued command is not proof
-                that Android executed it — check the result on the Commands tab.
+                {summary.pushEnabled
+                  ? "Firebase push wakes this phone immediately for commands. Use Locate now to capture a fresh GPS fix; Sync now flushes queued fixes and config."
+                  : "Commands wait until the app next checks in (FCM push is not registered on this device). Use Locate now for a fresh GPS fix; Sync now flushes queued fixes and config."}
               </p>
             </div>
             <Link
@@ -521,10 +601,14 @@ export function DeviceOverview({
               href="#commands"
               onClick={(event) => {
                 event.preventDefault();
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                if (onOpenCommands) {
+                  onOpenCommands();
+                } else {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
               }}
             >
-              How remote commands work
+              View full command log
             </Link>
           </section>
         </div>

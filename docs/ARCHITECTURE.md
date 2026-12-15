@@ -147,7 +147,7 @@ Android SyncEngine
 
 `client_point_id` is generated on the phone. Retries after a timeout therefore insert nothing new: the count comes back as `duplicates` and the client still deletes the batch. The queue deletes rows only after a successful HTTP response, so a crash between upload and delete is safe. A batch whose newest point is a duplicate does no geofence work at all.
 
-Geofence evaluation is server-side on ingest (`evaluateGeofenceBatch`, evaluating every newly inserted fix chronologically in one database round trip), while the phone keeps an encrypted cache of fence geometry and the same confirmed/pending state. Both sides apply the exact same rules in `src/lib/geofence-state.ts` and `GeofenceEvaluator`: a `40–350 m` accuracy gate (`min(350, max(40, radius * 0.45))`), a `1.15σ` hysteresis margin (`min(max(accuracy * 1.15, 30), radius * 0.35)`), two consecutive consistent readings separated by at least `20 s` (`PENDING` expiry after `150 min`, with **no** single-fix `deep` bypass), a first-observation baseline, and a monotonic `last_fix_at` watermark. The server claims each state change with a compare-and-set update, so concurrent `after()` tasks cannot both emit the same event. When **Instant fence alerts** are enabled on Android `v0.2.0+`, Beacon registers Play Services `GeofencingClient` transitions and hardware `Sensor.TYPE_SIGNIFICANT_MOTION` + Wi-Fi edge triggers (scheduling a 25-second verification worker whenever a reading enters `PENDING`) rather than running a 24/7 foreground service.
+Geofence evaluation is server-side on ingest (`evaluateGeofenceBatch`, evaluating every newly inserted fix chronologically in one database round trip), while the phone keeps an encrypted cache of fence geometry and the same confirmed/pending state. Both sides apply the exact same rules in `src/lib/geofence-state.ts` and `GeofenceEvaluator`: a `40–350 m` accuracy gate (`min(350, max(40, radius * 0.45))`), a `1.15σ` hysteresis margin (`min(max(accuracy * 1.15, 30), radius * 0.35)`), two consecutive consistent readings separated by at least `20 s` (`PENDING` expiry after `150 min`, with **no** single-fix `deep` bypass), a first-observation baseline, and a monotonic `last_fix_at` watermark. The server claims each state change with a compare-and-set update, so concurrent `after()` tasks cannot both emit the same event. Phones also attach their active `cadence` snapshot (`effectiveIntervalMinutes`, `cadenceMode`, geofence status, `motionState`) to `POST /api/device/locations` and heartbeats so `src/lib/presence.ts` scales `online` / `stale` / `offline` presence windows and adaptive offline-alert thresholds cleanly to match 60-minute inside-fence or 20-minute stationary schedules. When **Instant fence alerts** are enabled on Android `v0.2.0+`, Beacon registers Play Services `GeofencingClient` transitions and hardware `Sensor.TYPE_SIGNIFICANT_MOTION` + Wi-Fi edge triggers (scheduling a 25-second verification worker whenever a reading enters `PENDING`) rather than running a 24/7 foreground service.
 
 ### Command lifecycle
 
@@ -159,7 +159,7 @@ pending ──claim──▶ delivered ──ack──▶ completed
    └──expiry──▶ expired ◀──expiry──┘
 ```
 
-- A dashboard POST inserts the row and sends a high-priority FCM data push (`{ type: "command", commandId, commandType }`) if the device registered an FCM token and the server has Firebase credentials configured.
+- A dashboard POST inserts the row and sends a high-priority FCM data push (`{ type: "command", commandId, commandType }`) if the device registered an FCM token and the server has Firebase credentials configured. Geofence and device-setting changes also send a normal-priority cooldown-gated `{ type: "config_sync" }` FCM nudge so policy changes sync promptly without triggering an extra GPS fix.
 - The device claims commands on every location upload, coalesced/periodic heartbeat, FCM push wake-up, and polling cycle. Lost mode polls every two minutes; otherwise `BeaconControlWorker` polls every 12 hours when FCM push is active, or 30 minutes (`60` on the `low` profile) without FCM.
 - `claimPendingCommands` updates `pending → delivered` in the same transaction window as the read, so two concurrent claims cannot both return the same row in practice.
 - The Android handler returns an ack with `completed`, `failed`, `unsupported`, or `deferred`.
@@ -278,7 +278,7 @@ src/components/
 
 - **Theme:** CSS custom properties in `globals.css`; `.dark` overrides. The cookie is read on the server, so there is no flash of the wrong theme.
 - **Map:** `maplibre-gl` is dynamically imported inside the client component. Styles come from `NEXT_PUBLIC_MAP_STYLE_LIGHT/DARK`; markers are DOM elements, and the map fits bounds when the point set changes.
-- **Polling:** the device detail page polls locations every 20 seconds, commands every 25 seconds, photos every 20 seconds while the Photos tab is open. Polling is paused by unmounting effects when the tab changes.
+- **Live updates:** `src/lib/live-events.ts` maintains an in-memory per-user invalidation bus streamed over `GET /api/events` (SSE with 25-second keepalives and zero database polling) while browser tabs are visible. Mutations (device locations, heartbeats, command queues/acks, photos, geofences, pairing) push immediate refreshes to `/app`, `/app/activity`, `/app/pair`, the sidebar/mobile counters, and `/app/devices/[id]` tabs, backed by 20–25 s visibility-aware fallback polling and a temporary 2.5 s post-command burst poll.
 - **State:** local React state plus server-rendered initial snapshots. There is no global store; the app shell is small enough that prop drilling is clearer.
 
 ---
@@ -291,7 +291,7 @@ dev.beacon.app/
   MainActivity.kt          permissions, camera intent, deep links
   core/                    prefs, Keystore crypto, state model
   data/                    queue, device status reader, point model
-  location/                Fused/platform sampler, WorkManager scheduler, 3D compass, Play/motion geofencing
+  location/                Fused/platform sampler, WorkManager scheduler, stationary detector, 3D compass, Play/motion geofencing
   push/                    optional Firebase Messaging wake-up service & safe bridge
   tracking/                lost-mode and explicit sub-15m interval foreground service
   update/                  update manifest, verified download, PackageInstaller session
@@ -310,7 +310,7 @@ Key design choices:
 - **No DI framework.** `AppContainer` is constructed once in `Application`; workers and services reach it through the application cast. This keeps startup predictable and avoids reflection in release builds.
 - **No Room.** The offline queue is one table with a hand-written `SQLiteOpenHelper`. The payload is already encrypted JSON; an ORM would add code without adding safety.
 - **No Retrofit.** A handful of endpoints and one JSON envelope do not justify the dependency. Timeouts, redirect rejection, and response-size limits are explicit.
-- **Foreground service only when the schedule needs it.** Only lost mode or an explicit fixed interval under 15 minutes starts the foreground service. Instant fence alerts use Play Services `GeofencingClient` and hardware `SignificantMotion` + Wi-Fi edge triggers, while `WorkManager` handles 15-minute-and-longer cadences. Control polling runs every 12 hours when FCM push is active, or 30 minutes (`60` on `low`) without FCM; mobile session liveness piggybacks on `config.mobileSessionActive`.
+- **Foreground service only when the schedule needs it.** Only lost mode or an explicit/active interval under 15 minutes starts `TrackingService`. For non-lost sub-15-minute cadences (such as 5 minutes outside a geofence), `TrackingService` uses batched balanced Play Services updates rather than 24/7 continuous raw `GPS_PROVIDER` listeners, and `StationaryMath` relaxes unplugged stationary check-ins to 20 minutes while pausing location listeners until `Sensor.TYPE_SIGNIFICANT_MOTION` wakes the service. Instant fence alerts use Play Services `GeofencingClient` and hardware `SignificantMotion` + Wi-Fi edge triggers, while `WorkManager` handles 15-minute-and-longer cadences. Control polling runs every 12 hours when FCM push is active, or 30 minutes (`60` on `low`) without FCM; mobile session liveness piggybacks on `config.mobileSessionActive`.
 - **State is a snapshot.** `BeaconState` is rebuilt from preferences and the queue count; there is no long-lived in-memory state to drift after process death.
 
 ---

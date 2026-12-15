@@ -9,11 +9,18 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
+import {
+  useLiveDevices,
+  useRefreshLiveDevices,
+  useSubscribeLiveEvents,
+} from "@/components/app/live-app-provider";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { FormMessage } from "@/components/ui/field";
+import { useToast } from "@/components/ui/toast";
 import { apiFetch, errorMessage } from "@/lib/client-api";
 
 type PairingCode = {
@@ -25,10 +32,18 @@ type PairingCode = {
 };
 
 export function PairingPanel() {
+  const router = useRouter();
+  const { push } = useToast();
+  const liveDevices = useLiveDevices();
+  const refreshLiveDevices = useRefreshLiveDevices();
   const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(0);
+  const baselineIdsRef = useRef<Set<string> | null>(null);
+  const redirectedRef = useRef(false);
+
+  const expired = pairing !== null && remaining <= 0;
 
   useEffect(() => {
     if (!pairing) return;
@@ -44,10 +59,53 @@ export function PairingPanel() {
     return () => window.clearInterval(timer);
   }, [pairing]);
 
+  useSubscribeLiveEvents((event) => {
+    if (!pairing || expired || redirectedRef.current) return;
+    if (event.kind === "device" && event.deviceId) {
+      redirectedRef.current = true;
+      push({
+        title: "Device paired",
+        description: "Opening the newly connected device.",
+        tone: "success",
+      });
+      router.push(`/app/devices/${event.deviceId}`);
+      router.refresh();
+    }
+  });
+
+  useEffect(() => {
+    if (!pairing || expired || redirectedRef.current) return;
+    const baseline = baselineIdsRef.current;
+    if (!baseline) return;
+    const added = liveDevices.find((device) => !baseline.has(device.id));
+    if (added) {
+      redirectedRef.current = true;
+      push({
+        title: `${added.name} paired`,
+        description: "Opening the device live view.",
+        tone: "success",
+      });
+      router.push(`/app/devices/${added.id}`);
+      router.refresh();
+    }
+  }, [liveDevices, pairing, expired, router, push]);
+
+  useEffect(() => {
+    if (!pairing || expired) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshLiveDevices();
+      }
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [pairing, expired, refreshLiveDevices]);
+
   async function generate() {
     setError(null);
     setLoading(true);
     try {
+      baselineIdsRef.current = new Set(liveDevices.map((d) => d.id));
+      redirectedRef.current = false;
       const result = await apiFetch<PairingCode>("/api/devices/pairing-code", {
         method: "POST",
         body: JSON.stringify({}),
@@ -60,7 +118,6 @@ export function PairingPanel() {
     }
   }
 
-  const expired = pairing !== null && remaining <= 0;
   const minutes = Math.floor(remaining / 60);
   const seconds = remaining % 60;
 

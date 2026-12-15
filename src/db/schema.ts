@@ -1,4 +1,6 @@
 import { sql } from "drizzle-orm";
+
+import type { DeviceConfig } from "../lib/presence";
 import {
   bigint,
   bigserial,
@@ -204,9 +206,7 @@ export const pairingCodes = pgTable(
   ],
 );
 
-export type DeviceConfig = {
-  offlineAlertMinutes: number;
-};
+export type { DeviceConfig };
 
 export const devices = pgTable(
   "devices",

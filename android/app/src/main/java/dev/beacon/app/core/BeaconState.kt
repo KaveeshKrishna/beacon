@@ -13,6 +13,8 @@ data class BeaconState(
     val outsideGeofenceMinutes: Int,
     val instantFenceAlerts: Boolean,
     val effectiveIntervalMinutes: Int,
+    val activeIntervalMinutes: Int = effectiveIntervalMinutes,
+    val motionState: String = "unknown",
     val geofences: List<GeofenceInfo>,
     val insideGeofenceName: String?,
     val allowScreenshots: Boolean,

@@ -54,6 +54,7 @@ export default async function DevicePage({
         points: snapshot.points,
         geofences: snapshot.geofences,
         commands: snapshot.commands,
+        photosCount: snapshot.photosCount,
         range,
       }}
       initialTab={initialTab}
