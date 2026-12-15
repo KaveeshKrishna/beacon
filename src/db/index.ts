@@ -7,6 +7,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 import { getEnv, type Env } from "@/lib/env";
+import { getRuntimeProfile } from "@/lib/runtime-profile";
 import * as schema from "@/db/schema";
 
 /**
@@ -34,10 +35,13 @@ function createDb(): Db {
     return drizzleNeon(sql, { schema }) as unknown as Db;
   }
 
+  const profile = getRuntimeProfile();
+  const poolMax = env.DATABASE_POOL_MAX ?? profile.recommendedPoolMax;
+
   const sql = postgres(env.DATABASE_URL, {
-    max: env.DATABASE_POOL_MAX,
+    max: poolMax,
     idle_timeout: 20,
-    connect_timeout: 10,
+    connect_timeout: 15,
     // Works behind PgBouncer in transaction mode as well as against a direct
     // PostgreSQL connection. Beacon does not use prepared statements across
     // requests, so the small performance cost is irrelevant here.

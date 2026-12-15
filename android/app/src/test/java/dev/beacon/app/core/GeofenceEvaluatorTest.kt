@@ -65,12 +65,64 @@ class GeofenceEvaluatorTest {
     }
 
     @Test
-    fun deepExitConfirmsImmediately() {
+    fun deepJumpDoesNotConfirmOnSingleFix() {
         val state = observe(GeofenceState(), 100.0).state
-        val decision = observe(state, 350.0, minute = 1)
-        assertEquals(GeofenceDecisionReason.DEEP, decision.reason)
-        assertEquals(GeofenceCrossing.EXIT, decision.crossing)
-        assertNull(decision.state.insideFenceId)
+        val first = observe(state, 550.0, minute = 1)
+        assertEquals(GeofenceDecisionReason.PENDING, first.reason)
+        assertNull(first.crossing)
+        assertEquals("home", first.state.insideFenceId)
+        assertEquals(false, first.state.pendingInside)
+    }
+
+    @Test
+    fun rapidDualProviderFixesInsideGapStayPending() {
+        var state = observe(GeofenceState(), 100.0).state
+        val first = GeofenceEvaluator.evaluate(
+            current = state,
+            fences = listOf(home),
+            latitude = latitudeAt(500.0),
+            longitude = 0.0,
+            accuracyM = 30.0,
+            recordedAt = baseTime + 60_000L,
+        )
+        assertEquals(GeofenceDecisionReason.PENDING, first.reason)
+        state = first.state
+
+        val rapidSecond = GeofenceEvaluator.evaluate(
+            current = state,
+            fences = listOf(home),
+            latitude = latitudeAt(520.0),
+            longitude = 0.0,
+            accuracyM = 30.0,
+            recordedAt = baseTime + 70_000L,
+        )
+        assertEquals(GeofenceDecisionReason.PENDING, rapidSecond.reason)
+        assertNull(rapidSecond.crossing)
+        assertEquals(first.state.pendingSince, rapidSecond.state.pendingSince)
+
+        val confirmed = GeofenceEvaluator.evaluate(
+            current = rapidSecond.state,
+            fences = listOf(home),
+            latitude = latitudeAt(540.0),
+            longitude = 0.0,
+            accuracyM = 30.0,
+            recordedAt = baseTime + 85_000L,
+        )
+        assertEquals(GeofenceDecisionReason.CONFIRMED, confirmed.reason)
+        assertEquals(GeofenceCrossing.EXIT, confirmed.crossing)
+        assertNull(confirmed.state.insideFenceId)
+    }
+
+    @Test
+    fun stalePendingCrossingExpiresAndRestartsConfirmation() {
+        var state = observe(GeofenceState(), 100.0).state
+        state = observe(state, 400.0, minute = 1).state
+        assertEquals(false, state.pendingInside)
+
+        val stale = observe(state, 400.0, minute = 200)
+        assertEquals(GeofenceDecisionReason.PENDING, stale.reason)
+        assertNull(stale.crossing)
+        assertEquals("home", stale.state.insideFenceId)
     }
 
     @Test
@@ -139,9 +191,9 @@ class GeofenceEvaluatorTest {
 
     @Test
     fun accuracyLimitsAndMarginsMatchTheServerRules() {
-        assertEquals(125.0, GeofenceEvaluator.accuracyLimitM(250), 0.001)
-        assertEquals(30.0, GeofenceEvaluator.hysteresisMarginM(250, 40.0), 0.001)
-        assertEquals(25.0, GeofenceEvaluator.hysteresisMarginM(250, 8.0), 0.001)
+        assertEquals(112.5, GeofenceEvaluator.accuracyLimitM(250), 0.001)
+        assertEquals(46.0, GeofenceEvaluator.hysteresisMarginM(250, 40.0), 0.001)
+        assertEquals(30.0, GeofenceEvaluator.hysteresisMarginM(250, 8.0), 0.001)
         assertTrue(GeofenceEvaluator.CONFIRM_READINGS == 2)
     }
 

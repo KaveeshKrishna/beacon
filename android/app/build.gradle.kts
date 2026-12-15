@@ -6,6 +6,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Optional release signing. Copy android/keystore.properties.example to
 // android/keystore.properties and point it at a keystore you control. Without
 // this file the release build is unsigned, which is fine for local inspection
@@ -44,8 +48,8 @@ android {
         applicationId = "dev.beacon.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.2.0"
         resourceConfigurations += listOf("en")
         buildConfigField("String", "BEACON_BASE_URL", "\"$beaconBaseUrl\"")
     }
@@ -129,6 +133,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.maplibre.gl:android-sdk:13.7.1")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation(platform("com.google.firebase:firebase-bom:33.10.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

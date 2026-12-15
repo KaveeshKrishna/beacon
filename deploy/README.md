@@ -1,25 +1,19 @@
 # VPS deployment templates
 
-These files are used by [docs/VPS.md](../docs/VPS.md). They assume:
+These files support both Docker Compose (recommended for low-spec VPS hosts)
+and bare-metal systemd setups described in [docs/VPS.md](../docs/VPS.md).
 
-- Ubuntu 24.04 or Debian 12
-- the application at `/opt/beacon`, owned by the `beacon` user
-- PostgreSQL on `127.0.0.1:5432`
-- Caddy terminating TLS on ports 80/443
-- Node.js 22 from NodeSource (the distribution package is too old), with `npm`
-  at `/usr/bin/npm`
-
-| File | Installed as |
+| File | Purpose / Install path |
 | --- | --- |
-| `beacon.service` | `/etc/systemd/system/beacon.service` |
-| `beacon-maintenance.service` | `/etc/systemd/system/beacon-maintenance.service` |
-| `beacon-maintenance.timer` | `/etc/systemd/system/beacon-maintenance.timer` |
-| `beacon-maintenance.sh` | `/usr/local/bin/beacon-maintenance` |
-| `beacon-backup.service` | `/etc/systemd/system/beacon-backup.service` |
-| `beacon-backup.timer` | `/etc/systemd/system/beacon-backup.timer` |
-| `beacon-backup.sh` | `/usr/local/bin/beacon-backup` |
-| `Caddyfile` | `/etc/caddy/Caddyfile` |
-| `beacon.env.example` | `/opt/beacon/.env.production` |
+| `../Dockerfile`, `../compose.yml` | Hardened standalone container on `127.0.0.1:8089` reading `.env` |
+| `auto-tune.sh` | Generates `compose.override.yml` tuned to host RAM and CPUs |
+| `beacon.env.example` | Production `.env` template (copy to `.env`, `chmod 600 .env`) |
+| `beacon.service` | Bare-metal Node systemd unit (when not using Docker) |
+| `beacon-maintenance.service` | Oneshot maintenance runner (env-configurable path & port) |
+| `beacon-maintenance.timer` | Triggers `/api/cron/maintenance` every 10 minutes |
+| `beacon-maintenance.sh` | Installs as `/usr/local/bin/beacon-maintenance` |
+| `beacon-backup.{service,timer,sh}` | Optional nightly `pg_dump` when self-hosting PostgreSQL |
+| `Caddyfile` | Caddy reverse proxy examples (direct TLS or Cloudflare Tunnel) |
+| `cloudflare-worker/` | Free Cloudflare Worker edge failover to Neon DB during VPS outages |
 
-Do not copy `beacon.env.example` unchanged. Generate independent secrets and
-replace every `CHANGE_ME` value.
+Always generate independent secrets and set `chmod 600 .env`.

@@ -30,7 +30,10 @@ export function CommandsTab({
   timezone: string;
   sending: CommandType | null;
   onRefresh: () => Promise<void>;
-  onSendCommand: (type: CommandType, message?: string) => Promise<void>;
+  onSendCommand: (
+    type: CommandType,
+    extra?: { message?: string; contactNumber?: string },
+  ) => Promise<void>;
 }) {
   const [refreshing, setRefreshing] = useState(false);
 

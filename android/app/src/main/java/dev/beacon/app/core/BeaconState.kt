@@ -23,6 +23,8 @@ data class BeaconState(
     val fallbackSmsMasked: String?,
     val pendingPhoto: PendingPhoto?,
     val ownerMessage: String?,
+    val ownerCallbackNumber: String?,
+    val fcmActive: Boolean,
     val fineLocation: Boolean,
     val coarseLocation: Boolean,
     val backgroundLocation: Boolean,

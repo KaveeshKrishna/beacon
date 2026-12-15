@@ -1,17 +1,25 @@
-# Copy to /etc/caddy/Caddyfile and replace beacon.example.com with your domain.
-# Caddy obtains and renews the TLS certificate automatically.
+# Option A: Direct TLS via Caddy on public ports 80/443 (set TRUSTED_PROXY=forwarded)
+# Replace beacon.example.com with your domain and point port 8089 (Docker) or
+# 3000 (bare-metal Node) at the running app.
 beacon.example.com {
 	encode zstd gzip
 
-	reverse_proxy 127.0.0.1:3000 {
-		# Overwrite, rather than append to, client-supplied forwarding headers.
-		# This is what makes TRUSTED_PROXY=forwarded safe.
+	reverse_proxy 127.0.0.1:8089 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
 		header_up X-Forwarded-Host {host}
 	}
-
-	# Uncomment to write access logs to the journal.
-	# log
 }
+
+# Option B: Behind Cloudflare Tunnel (`cloudflared` -> http://localhost:80)
+# Use an `http://` site block and set TRUSTED_PROXY=cloudflare in `.env` so
+# Beacon reads Cloudflare's verified `CF-Connecting-IP` header cleanly:
+#
+# http://beacon.example.com {
+# 	encode zstd gzip
+# 	reverse_proxy 127.0.0.1:8089 {
+# 		header_up X-Real-IP {http.request.header.Cf-Connecting-Ip}
+# 		header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+# 	}
+# }

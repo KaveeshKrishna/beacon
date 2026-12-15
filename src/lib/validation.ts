@@ -137,6 +137,14 @@ export const locationPointSchema = z.object({
 
 export const locationBatchSchema = z.object({
   points: z.array(locationPointSchema).min(1).max(200),
+  simState: z.string().max(32).nullish(),
+  appVersion: z.string().max(40).optional(),
+  androidVersion: z.string().max(40).optional(),
+  fcmToken: z
+    .string()
+    .max(4096)
+    .regex(/^[A-Za-z0-9_:.-]+$/, "Invalid push token.")
+    .nullish(),
 });
 
 export const heartbeatSchema = z.object({
@@ -185,6 +193,12 @@ export const commandSchema = z
   .object({
     type: z.enum(COMMAND_TYPES),
     message: z.string().trim().min(1).max(200).optional(),
+    contactNumber: z
+      .string()
+      .trim()
+      .max(24)
+      .regex(/^[+0-9()\s-]{5,24}$/, "Enter a valid callback phone number.")
+      .optional(),
   })
   .refine((value) => value.type !== "MESSAGE" || Boolean(value.message), {
     message: "A message is required for MESSAGE commands.",

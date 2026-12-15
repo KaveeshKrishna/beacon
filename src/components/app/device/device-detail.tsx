@@ -82,6 +82,7 @@ export function DeviceDetail({
     let first = true;
 
     async function load() {
+      if (document.visibilityState === "hidden") return;
       const current = pointsRef.current;
       const since =
         !first && current.length > 0
@@ -118,17 +119,24 @@ export function DeviceDetail({
       }
     }
 
+    function onVisible() {
+      if (document.visibilityState === "visible") void load();
+    }
+
     void load();
     const timer = window.setInterval(load, 20_000);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [initial.summary.id, range]);
 
   useEffect(() => {
     const deviceId = initial.summary.id;
     async function loadCommands() {
+      if (document.visibilityState === "hidden") return;
       try {
         const data = await apiFetch<{ commands: CommandDto[] }>(
           `/api/devices/${deviceId}/commands`,
@@ -138,8 +146,15 @@ export function DeviceDetail({
         // Keep the last known list.
       }
     }
+    function onVisible() {
+      if (document.visibilityState === "visible") void loadCommands();
+    }
     const timer = window.setInterval(loadCommands, 25_000);
-    return () => window.clearInterval(timer);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [initial.summary.id]);
 
   const deviceId = initial.summary.id;
@@ -158,6 +173,7 @@ export function DeviceDetail({
     let first = true;
 
     async function load() {
+      if (!first && document.visibilityState === "hidden") return;
       if (first) setPhotosLoading(true);
       try {
         await loadPhotos();
@@ -171,22 +187,35 @@ export function DeviceDetail({
       }
     }
 
+    function onVisible() {
+      if (document.visibilityState === "visible") void load();
+    }
+
     void load();
     const timer = window.setInterval(load, 20_000);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [tab, loadPhotos]);
 
-  async function sendCommand(type: CommandType, message?: string) {
+  async function sendCommand(
+    type: CommandType,
+    extra?: { message?: string; contactNumber?: string },
+  ) {
     setSending(type);
     try {
+      const body: Record<string, string> = { type };
+      if (extra?.message) body.message = extra.message;
+      if (extra?.contactNumber) body.contactNumber = extra.contactNumber;
+
       const data = await apiFetch<{ command: CommandDto; label: string }>(
         `/api/devices/${initial.summary.id}/commands`,
         {
           method: "POST",
-          body: JSON.stringify(message ? { type, message } : { type }),
+          body: JSON.stringify(body),
         },
       );
       setCommands((current) => [data.command, ...current]);

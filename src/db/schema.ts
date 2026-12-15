@@ -464,6 +464,7 @@ export const geofenceEvents = pgTable(
 
 export type CommandPayload = {
   message?: string;
+  contactNumber?: string;
   [key: string]: unknown;
 };
 

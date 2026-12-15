@@ -21,6 +21,7 @@ export function DeviceMap({
   points,
   fences = [],
   focus,
+  selectedPoint = null,
   fitToken = 0,
   className,
   emptyLabel = "No location fix has been received yet.",
@@ -29,6 +30,7 @@ export function DeviceMap({
   points: MapPoint[];
   fences?: MapFence[];
   focus?: { latitude: number; longitude: number } | null;
+  selectedPoint?: MapPoint | null;
   fitToken?: number;
   className?: string;
   emptyLabel?: string;
@@ -42,6 +44,7 @@ export function DeviceMap({
         focus={focus}
         interactive={interactive}
         points={points}
+        selectedPoint={selectedPoint}
       />
       {points.length === 0 && fences.length === 0 ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4">

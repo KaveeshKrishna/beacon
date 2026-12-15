@@ -13,14 +13,16 @@ import {
 } from "@/lib/api";
 import { authenticateDevice } from "@/lib/auth/device";
 import { RATE_LIMITS } from "@/lib/constants";
+import { encryptSecret, stripControlCharacters } from "@/lib/crypto";
 import {
   claimPendingCommands,
   deviceRuntimeConfig,
 } from "@/lib/device/payload";
 import {
-  evaluateGeofences,
+  evaluateGeofenceBatch,
   markDeviceAlertResolved,
   maybeSendLowBatteryAlert,
+  maybeSendSimChangeAlert,
 } from "@/lib/notifications";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { requestContext } from "@/lib/request";
@@ -100,9 +102,23 @@ export async function POST(request: NextRequest) {
       .returning({ id: locations.id, clientPointId: locations.clientPointId });
 
     const duplicates = sorted.length - inserted.length;
-    const latestInserted = inserted.find(
-      (row) => row.clientPointId === latest.id,
+    const insertedIdByClientId = new Map(
+      inserted.map((row) => [row.clientPointId, row.id]),
     );
+    const newlyInsertedFixes = sorted
+      .filter((point) => insertedIdByClientId.has(point.id))
+      .map((point) => ({
+        latitude: point.latitude,
+        longitude: point.longitude,
+        accuracyM: point.accuracyM,
+        recordedAt: new Date(point.recordedAt),
+        locationId: insertedIdByClientId.get(point.id) ?? null,
+      }));
+
+    const previousSimState = device.simState;
+    const nextSimState = input.simState
+      ? stripControlCharacters(input.simState, 32).toUpperCase()
+      : null;
 
     // A late or retried batch may be older than the last accepted fix. Contact
     // time always advances, but location-derived telemetry must not move
@@ -112,59 +128,93 @@ export async function POST(request: NextRequest) {
       !device.lastLocationAt ||
       latestRecordedAt.getTime() > device.lastLocationAt.getTime();
 
-    await db()
-      .update(devices)
-      .set({
-        lastSeenAt: new Date(),
-        ...(newerThanLastFix
-          ? {
-              lastLocationAt: latestRecordedAt,
-              batteryLevel: latest.batteryLevel ?? device.batteryLevel,
-              isCharging: latest.isCharging ?? device.isCharging,
-              networkType: latest.networkType ?? device.networkType,
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(devices.id, device.id));
+    const nextUpdatedAt = new Date();
+    const devicePatch = {
+      lastSeenAt: nextUpdatedAt,
+      ...(newerThanLastFix
+        ? {
+            lastLocationAt: latestRecordedAt,
+            batteryLevel: latest.batteryLevel ?? device.batteryLevel,
+            isCharging: latest.isCharging ?? device.isCharging,
+            networkType: latest.networkType ?? device.networkType,
+          }
+        : {}),
+      ...(nextSimState ? { simState: nextSimState } : {}),
+      ...(input.appVersion
+        ? { appVersion: stripControlCharacters(input.appVersion, 40) }
+        : {}),
+      ...(input.androidVersion
+        ? { androidVersion: stripControlCharacters(input.androidVersion, 40) }
+        : {}),
+      ...(input.fcmToken
+        ? { fcmTokenEnc: encryptSecret(input.fcmToken, `fcm:${device.id}`) }
+        : {}),
+      updatedAt: nextUpdatedAt,
+    };
 
-    await markDeviceAlertResolved(device.id);
+    const [, pending, config] = await Promise.all([
+      db().update(devices).set(devicePatch).where(eq(devices.id, device.id)),
+      claimPendingCommands(device.id),
+      deviceRuntimeConfig({
+        ...device,
+        simState: nextSimState ?? device.simState,
+        batteryLevel: newerThanLastFix
+          ? (latest.batteryLevel ?? device.batteryLevel)
+          : device.batteryLevel,
+        isCharging: newerThanLastFix
+          ? (latest.isCharging ?? device.isCharging)
+          : device.isCharging,
+      }),
+    ]);
 
-    const userRows = await db()
-      .select()
-      .from(users)
-      .where(eq(users.id, device.userId))
-      .limit(1);
-    const user = userRows[0];
+    const offlineMinutes = device.config?.offlineAlertMinutes ?? 45;
+    const mightHaveOfflineAlert =
+      !device.lastSeenAt ||
+      now - device.lastSeenAt.getTime() >= Math.max(5, offlineMinutes - 5) * 60_000;
 
-    // Nothing new arrived (all duplicates), so no geofence or alert work is
-    // needed. Re-running the same fix is a no-op by design.
-    if (user && latestInserted) {
-      const payload = {
-        deviceId: device.id,
-        deviceName: device.name,
-        latitude: latest.latitude,
-        longitude: latest.longitude,
-        accuracyM: latest.accuracyM,
-        recordedAt: latestRecordedAt,
-        locationId: latestInserted.id,
-      };
+    if (newlyInsertedFixes.length > 0 || nextSimState || mightHaveOfflineAlert) {
       after(async () => {
         try {
-          await evaluateGeofences(payload);
-          await maybeSendLowBatteryAlert({
-            user,
-            deviceId: device.id,
-            deviceName: device.name,
-            batteryLevel: latest.batteryLevel,
-            isCharging: latest.isCharging,
-            recordedAt: latestRecordedAt,
-          });
-          if (latest.isCharging) {
-            await db()
-              .update(devices)
-              .set({ updatedAt: new Date() })
-              .where(eq(devices.id, device.id));
+          if (mightHaveOfflineAlert) {
+            await markDeviceAlertResolved(device.id);
+          }
+
+          if (newlyInsertedFixes.length > 0 || nextSimState) {
+            const userRows = await db()
+              .select()
+              .from(users)
+              .where(eq(users.id, device.userId))
+              .limit(1);
+            const user = userRows[0];
+            if (!user) return;
+
+            if (newlyInsertedFixes.length > 0) {
+              await evaluateGeofenceBatch({
+                deviceId: device.id,
+                deviceName: device.name,
+                fixes: newlyInsertedFixes,
+              });
+              if (insertedIdByClientId.has(latest.id)) {
+                await maybeSendLowBatteryAlert({
+                  user,
+                  deviceId: device.id,
+                  deviceName: device.name,
+                  batteryLevel: latest.batteryLevel,
+                  isCharging: latest.isCharging,
+                  recordedAt: latestRecordedAt,
+                });
+              }
+            }
+
+            if (nextSimState) {
+              await maybeSendSimChangeAlert({
+                user,
+                deviceId: device.id,
+                deviceName: device.name,
+                previousSimState,
+                nextSimState,
+              });
+            }
           }
         } catch {
           // Notifications are best-effort and must never fail an ingest.
@@ -172,14 +222,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const pending = await claimPendingCommands(device.id);
-
     return ok({
       accepted: inserted.length,
       duplicates,
       skipped: input.points.length - valid.length,
       commands: pending,
-      config: await deviceRuntimeConfig(device),
+      config,
     });
   } catch (error) {
     return errorResponse(error);

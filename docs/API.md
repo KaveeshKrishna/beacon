@@ -6,7 +6,7 @@ Beacon exposes a small JSON API over HTTPS. The dashboard and the Android app us
 - **Device routes** (`/api/device/*`) use a per-device bearer token. They do not use cookies or Origin checks. The phone has no account password.
 - **Mobile account routes** (`/api/mobile/*`) use a narrow, short-lived mobile bearer token obtained after a PKCE approval in the browser. They can list the account's devices, read their latest locations, and perform a Tier 1 MFA reset. They cannot issue commands, change settings, or read history.
 
-There is no API version prefix in `v0.1.9`. Breaking changes will be called out in [CHANGELOG.md](../CHANGELOG.md); additive fields may appear without notice.
+There is no API version prefix in `v0.2.0`. Breaking changes will be called out in [CHANGELOG.md](../CHANGELOG.md); additive fields may appear without notice.
 
 ---
 
@@ -343,10 +343,10 @@ Queues a remote action. Requires a verified account.
 { "type": "RING" }
 ```
 
-`MESSAGE` additionally requires `message` (1–200 characters):
+`MESSAGE` requires `message` (1–200 characters). `LOST_MODE_ON` also accepts optional `message` and `contactNumber` (5–24 characters) to show on the Android lost-mode screen with a dial button:
 
 ```json
-{ "type": "MESSAGE", "message": "Please call this number." }
+{ "type": "LOST_MODE_ON", "message": "Please call the owner.", "contactNumber": "+15551234567" }
 ```
 
 Allowed types:
@@ -355,7 +355,7 @@ Allowed types:
 | --- | --- | --- |
 | `LOCATE_NOW` | Takes a high-accuracy fix, queues it, then flushes | Fails if no provider or permission |
 | `RING` | Starts the alarm and alarm notification | Can be silenced on the device |
-| `LOST_MODE_ON` | Enables lost mode, starts the foreground service if Android permits, starts a 60-second alarm | Dashboard status changes immediately; execution is confirmed by the device |
+| `LOST_MODE_ON` | Enables lost mode, stores optional `message`/`contactNumber`, starts the foreground service if Android permits, starts a 60-second alarm | Dashboard status changes immediately; execution is confirmed by the device |
 | `LOST_MODE_OFF` | Disables lost mode, stops the service and alarm | |
 | `LOCK_DEVICE` | Calls `DevicePolicyManager.lockNow()` | Requires device-admin; otherwise `unsupported` |
 | `CAPTURE_PHOTO` | Posts a photo-request notification and waits | Never silent; requires a person to open the app |
@@ -571,7 +571,7 @@ Unauthenticated; the one-time code is the credential. Requires JSON and is rate-
   "verifier": "the PKCE verifier held by the phone",
   "state": "the same state sent to approve",
   "installHash": "9f2c...64 lowercase hex characters...",
-  "appVersion": "0.1.9",
+  "appVersion": "0.2.0",
   "androidVersion": "16"
 }
 ```
@@ -604,7 +604,7 @@ Exchange rotates the device token and revokes the device's previous mobile sessi
 
 ### `POST /api/device/locations`
 
-Uploads a batch and claims pending commands in the same round trip.
+Uploads a batch (plus optional coalesced heartbeat metadata: `simState`, `appVersion`, `androidVersion`, and `fcmToken`) and claims pending commands in the same round trip.
 
 ```json
 {
@@ -625,7 +625,11 @@ Uploads a batch and claims pending commands in the same round trip.
       "isMocked": false,
       "sequence": 419
     }
-  ]
+  ],
+  "simState": "READY",
+  "appVersion": "0.2.0",
+  "androidVersion": "16",
+  "fcmToken": "optional-fcm-token"
 }
 ```
 
@@ -652,6 +656,7 @@ Response:
       "lostMode": false,
       "offlineAlertMinutes": 45,
       "fallbackSmsNumber": null,
+      "mobileSessionActive": true,
       "geofences": [
         {
           "id": "7c2a4e6f-1b3d-4a5c-8e9f-0a1b2c3d4e5f",
@@ -669,9 +674,9 @@ Response:
 
 `accepted` counts new rows returned by the insert. `duplicates` counts rows suppressed by the unique `(device_id, client_point_id)` constraint. `skipped` counts points rejected by timestamp validation. The device may safely delete the batch when the HTTP request succeeds; duplicate uploads are harmless.
 
-Ingest always updates `lastSeenAt` and clears the offline alert. `lastLocationAt`, battery, charging, and network state only move forward when the newest point in the batch is newer than the last accepted fix, so a late offline batch cannot overwrite current device state. Geofence evaluation runs after the response and only when the batch's newest point was actually inserted; an all-duplicate retry does no fence work. Up to eight pending commands are claimed and returned.
+Ingest always updates `lastSeenAt` and clears the offline alert only when an alert may be active. `lastLocationAt`, battery, charging, and network state only move forward when the newest point in the batch is newer than the last accepted fix, so a late offline batch cannot overwrite current device state. Chronological geofence evaluation (`evaluateGeofenceBatch`) runs in a single database round trip after the response over all newly inserted fixes; an all-duplicate retry does no fence work. Up to eight pending commands are claimed and returned.
 
-Geofence evaluation is not a raw radius test. A fix whose `accuracyM` is too large for the fence is ignored. A deadband around the radius prevents edge jitter from flipping state. A shallow crossing is recorded as pending and must repeat on a newer fix before an `enter` or `exit` event and email are produced; a deep crossing confirms immediately. The first accepted fix after a fence is created or its geometry changes establishes a baseline without an event. Each fence's `last_fix_at` watermark makes retries and out-of-order `recordedAt` values idempotent.
+Geofence evaluation is not a raw radius test. Fixes worse than `min(350, max(40, radius * 0.45))` m are ignored, a `1.15σ` hysteresis band prevents indoor drift from flipping state, and every crossing (including large jumps) must confirm on a second reading separated by at least `20` seconds (and before `150` minutes) before emitting an event and email. The first accepted fix after a fence is created or edited establishes a baseline without an event. Each fence's `last_fix_at` watermark makes retries and out-of-order `recordedAt` values idempotent.
 
 ### `POST /api/device/heartbeat`
 
@@ -684,7 +689,7 @@ Updates device state without a location fix and claims commands.
   "networkType": "cellular",
   "simState": "READY",
   "fcmToken": "optional-fcm-token",
-  "appVersion": "0.1.9",
+  "appVersion": "0.2.0",
   "androidVersion": "16"
 }
 ```
@@ -706,7 +711,7 @@ Response:
 
 ### `GET /api/device/commands`
 
-Polls for pending commands. Returns the same `commands` and `config` shape as heartbeat. Claiming marks rows `delivered` and returns at most eight, oldest first. The Android lost-mode service polls every two minutes, the instant-fence watcher every five minutes, and the 15-minute control worker covers devices with no foreground service. WorkManager location work may be much slower.
+Polls for pending commands. Returns the same `commands` and `config` shape as heartbeat. Claiming marks rows `delivered` and returns at most eight, oldest first. When FCM push is active, commands wake devices within seconds and fallback polling runs every 12 hours (or every 30 minutes / 60 on `low` without FCM, and every 2 minutes in Lost Mode).
 
 ### `POST /api/device/commands/ack`
 

@@ -14,12 +14,10 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import dev.beacon.app.BeaconApplication
 import dev.beacon.app.core.AppPreferences
-import dev.beacon.app.core.GeofenceMath
 import dev.beacon.app.location.TrackingScheduler
 import dev.beacon.app.notifications.NotificationHelper
 import dev.beacon.app.sync.SyncTrigger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,14 +33,9 @@ class TrackingService : Service() {
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
     private val lastSyncAttempt = AtomicLong(0L)
+    private val lastGpsFixAt = AtomicLong(0L)
+    private var lastGpsAccuracyM: Float = Float.MAX_VALUE
     private var cadenceKey: String? = null
-
-    /**
-     * Near a fence edge the watcher samples every two minutes with GPS and
-     * network. Deep inside or far outside it samples every five minutes and
-     * prefers the network provider, which is the main battery saving.
-     */
-    private var fenceModeNear = true
 
     private val app: BeaconApplication
         get() = application as BeaconApplication
@@ -71,29 +64,24 @@ class TrackingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = app.container.prefs
         val interval = prefs.effectiveIntervalMinutes()
-        val fenceWatch = TrackingScheduler.shouldWatchFences(prefs)
         if (prefs.pairing() == null ||
             prefs.authRevoked ||
-            (!prefs.lostMode && !fenceWatch && interval >= TrackingScheduler.MIN_PERIODIC_MINUTES)
+            !TrackingScheduler.shouldRunForegroundService(prefs)
         ) {
             stopSelf()
             return START_NOT_STICKY
         }
 
-        // A running service keeps its original listeners and loop delays. When
-        // the owner changes the interval, a fence crossing changes the
-        // effective cadence, or lost mode toggles, replace both loops.
-        val key = "${prefs.lostMode}|$interval|$fenceWatch"
+        val key = "${prefs.lostMode}|$interval"
         if (key != cadenceKey || listener == null) {
             cadenceKey = key
             stopLocationUpdates()
             pollJob?.cancel()
+            cadenceJob?.cancel()
             startLocationUpdates(prefs)
             startPolling(prefs)
             startCadenceTicker(prefs)
 
-            // Do not wait for the first location callback: a phone that was
-            // just opened or switched to lost mode should report immediately.
             val now = System.currentTimeMillis()
             if (now - lastSyncAttempt.get() >= STARTUP_SYNC_GUARD_MS) {
                 lastSyncAttempt.set(now)
@@ -103,7 +91,7 @@ class TrackingService : Service() {
         NotificationHelper.updateTracking(
             this,
             lostMode = prefs.lostMode,
-            fenceWatch = fenceWatch,
+            fenceWatch = false,
         )
         return START_STICKY
     }
@@ -119,13 +107,20 @@ class TrackingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun handleLocation(prefs: AppPreferences, location: Location) {
-        val point = app.container.sampler.fromLocation(location)
-        val fenceWatch = TrackingScheduler.shouldWatchFences(prefs)
+        val now = System.currentTimeMillis()
+        if (location.provider == LocationManager.GPS_PROVIDER) {
+            lastGpsFixAt.set(now)
+            lastGpsAccuracyM = if (location.hasAccuracy()) location.accuracy else 100f
+        } else {
+            val recentGps = now - lastGpsFixAt.get() <= GPS_DOMINANCE_WINDOW_MS
+            val networkAccuracy = if (location.hasAccuracy()) location.accuracy else 2_000f
+            if (recentGps && lastGpsAccuracyM <= 45f && networkAccuracy > lastGpsAccuracyM * 1.5f) {
+                return
+            }
+        }
 
-        // Compare the fresh fix with the cached fences even when it is not due
-        // for upload. That is what makes a crossing visible within roughly one
-        // fix interval instead of an hour.
-        val decision = if (prefs.lostMode || fenceWatch) {
+        val point = app.container.sampler.fromLocation(location)
+        val decision = if (prefs.lostMode) {
             prefs.observeGeofence(
                 latitude = point.latitude,
                 longitude = point.longitude,
@@ -137,21 +132,6 @@ class TrackingService : Service() {
         }
         val crossed = decision?.crossing != null
 
-        if (fenceWatch && !prefs.lostMode) {
-            val near = nearFenceEdge(prefs, point.latitude, point.longitude)
-            if (near != fenceModeNear) {
-                fenceModeNear = near
-                stopLocationUpdates()
-                startLocationUpdates(prefs)
-                NotificationHelper.updateTracking(
-                    this,
-                    lostMode = false,
-                    fenceWatch = true,
-                )
-            }
-        }
-
-        val now = System.currentTimeMillis()
         val gap = when {
             prefs.lostMode -> LIVE_GAP_MS
             crossed -> 0L
@@ -161,9 +141,6 @@ class TrackingService : Service() {
         lastSyncAttempt.set(now)
 
         if (crossed) {
-            // The inside/outside interval just changed. Let the scheduler
-            // recalculate whether to keep the service and restart its loops
-            // with the new cadence.
             TrackingScheduler.scheduleFromPreferences(this, prefs)
         }
         scope.launch {
@@ -171,31 +148,11 @@ class TrackingService : Service() {
         }
     }
 
-    private fun nearFenceEdge(
-        prefs: AppPreferences,
-        latitude: Double,
-        longitude: Double,
-    ): Boolean {
-        val fences = prefs.geofences
-        if (fences.isEmpty()) return false
-        val nearest = fences.minOf { fence ->
-            abs(
-                GeofenceMath.distanceMeters(
-                    latitude,
-                    longitude,
-                    fence.centerLat,
-                    fence.centerLon,
-                ) - fence.radiusM,
-            )
-        }
-        return nearest <= NEAR_EDGE_M
-    }
-
     private fun startLocationUpdates(prefs: AppPreferences) {
         if (listener != null) return
         val manager = getSystemService(LocationManager::class.java) ?: return
         locationManager = manager
-        val listener = object : LocationListener {
+        val locationListener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 handleLocation(prefs, location)
             }
@@ -206,31 +163,12 @@ class TrackingService : Service() {
             @Suppress("OVERRIDE_DEPRECATION")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
-        this.listener = listener
+        this.listener = locationListener
 
         val lostMode = prefs.lostMode
-        val fenceWatch = TrackingScheduler.shouldWatchFences(prefs)
-        val requestInterval = when {
-            lostMode -> LOST_UPDATE_INTERVAL_MS
-            fenceWatch && fenceModeNear -> FENCE_NEAR_UPDATE_INTERVAL_MS
-            fenceWatch -> FENCE_FAR_UPDATE_INTERVAL_MS
-            else -> intervalMs(prefs)
-        }
-        val minDistance = when {
-            lostMode -> 20f
-            fenceWatch && fenceModeNear -> 50f
-            fenceWatch -> 100f
-            else -> 20f
-        }
-
-        val providers = when {
-            lostMode -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            !fenceWatch -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            fenceModeNear -> listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            providerEnabled(manager, LocationManager.NETWORK_PROVIDER) ->
-                listOf(LocationManager.NETWORK_PROVIDER)
-            else -> listOf(LocationManager.GPS_PROVIDER)
-        }
+        val requestInterval = if (lostMode) LOST_UPDATE_INTERVAL_MS else intervalMs(prefs)
+        val minDistance = if (lostMode) 20f else 25f
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
 
         for (provider in providers) {
             try {
@@ -239,7 +177,7 @@ class TrackingService : Service() {
                         provider,
                         requestInterval,
                         minDistance,
-                        listener,
+                        locationListener,
                         Looper.getMainLooper(),
                     )
                 }
@@ -249,12 +187,6 @@ class TrackingService : Service() {
                 // Ignore unavailable providers.
             }
         }
-    }
-
-    private fun providerEnabled(manager: LocationManager, provider: String): Boolean = try {
-        manager.isProviderEnabled(provider)
-    } catch (_: Exception) {
-        false
     }
 
     private fun stopLocationUpdates() {
@@ -275,29 +207,25 @@ class TrackingService : Service() {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
             while (isActive) {
-                // COMMAND_POLL does not request a GPS fix. It flushes anything
-                // already queued, fetches commands and config, and sends a
-                // heartbeat when due.
-                app.container.syncEngine.run(SyncTrigger.COMMAND_POLL)
+                if (!prefs.fcmTokenSynced || prefs.lostMode) {
+                    app.container.syncEngine.run(SyncTrigger.COMMAND_POLL)
+                }
                 delay(pollIntervalMs(prefs))
             }
         }
     }
 
-    /**
-     * Android may not deliver a location update while the phone is stationary
-     * and the provider applies a distance filter. This ticker checks the
-     * effective interval every minute and requests a check-in when it is due,
-     * so the documented cadence is kept without an exact alarm.
-     */
     private fun startCadenceTicker(prefs: AppPreferences) {
         if (cadenceJob?.isActive == true) return
         cadenceJob = scope.launch {
             while (isActive) {
-                delay(TICK_MS)
+                val interval = intervalMs(prefs)
+                val elapsed = System.currentTimeMillis() - lastSyncAttempt.get()
+                val remaining = (interval - elapsed).coerceAtLeast(MIN_POLL_INTERVAL_MS)
+                delay(remaining)
                 if (prefs.lostMode) continue
                 val now = System.currentTimeMillis()
-                if (now - lastSyncAttempt.get() < intervalMs(prefs)) continue
+                if (now - lastSyncAttempt.get() < interval) continue
                 lastSyncAttempt.set(now)
                 app.container.syncEngine.run(SyncTrigger.LIVE)
             }
@@ -309,21 +237,16 @@ class TrackingService : Service() {
 
     private fun pollIntervalMs(prefs: AppPreferences): Long = when {
         prefs.lostMode -> LOST_POLL_INTERVAL_MS
-        TrackingScheduler.shouldWatchFences(prefs) -> FENCE_POLL_INTERVAL_MS
         else -> intervalMs(prefs)
     }.coerceAtLeast(MIN_POLL_INTERVAL_MS)
 
     companion object {
         private const val LOST_UPDATE_INTERVAL_MS = 30_000L
-        private const val FENCE_NEAR_UPDATE_INTERVAL_MS = 2 * 60_000L
-        private const val FENCE_FAR_UPDATE_INTERVAL_MS = 5 * 60_000L
         private const val LIVE_GAP_MS = 30_000L
         private const val LOST_POLL_INTERVAL_MS = 2 * 60_000L
-        private const val FENCE_POLL_INTERVAL_MS = 5 * 60_000L
         private const val MIN_POLL_INTERVAL_MS = 60_000L
-        private const val TICK_MS = 60_000L
         private const val STARTUP_SYNC_GUARD_MS = 30_000L
-        private const val NEAR_EDGE_M = 250.0
+        private const val GPS_DOMINANCE_WINDOW_MS = 90_000L
 
         fun start(context: Context) {
             val intent = Intent(context, TrackingService::class.java)

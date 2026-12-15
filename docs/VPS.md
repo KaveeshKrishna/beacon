@@ -246,11 +246,12 @@ node -e "console.log('CRON_SECRET=' + require('crypto').randomBytes(32).toString
 
 ### Create the production environment file
 
+Use `.env` in your app directory (for both Docker Compose and bare-metal systemd; `.env.production` remains supported by `drizzle.config.ts` and maintenance scripts for older installs):
+
 ```bash
-sudo -u beacon cp /opt/beacon/deploy/beacon.env.example /opt/beacon/.env.production
-sudo -u beacon -H nano /opt/beacon/.env.production
-sudo chown beacon:beacon /opt/beacon/.env.production
-sudo chmod 600 /opt/beacon/.env.production
+cp deploy/beacon.env.example .env
+nano .env
+chmod 600 .env
 ```
 
 Fill at least these values:
@@ -258,9 +259,11 @@ Fill at least these values:
 | Variable | Value |
 | --- | --- |
 | `APP_URL` | `https://beacon.example.com` — the exact final origin, no trailing slash |
-| `TRUSTED_PROXY` | `forwarded` — Caddy overwrites the forwarding headers |
-| `DATABASE_URL` | `postgresql://beacon:DB_PASSWORD@127.0.0.1:5432/beacon?sslmode=disable` |
-| `DATABASE_DRIVER` | `postgres` |
+| `TRUSTED_PROXY` | `forwarded` (direct Caddy) or `cloudflare` (behind Cloudflare Tunnel) |
+| `SITE_MODE` | `private` for personal/family dashboards, or `public` for marketing root |
+| `DATABASE_URL` | Local Postgres or Neon `-pooler` URL (`?sslmode=require`) |
+| `DATABASE_DRIVER` | Omit for Neon URLs, or set `postgres` for local PostgreSQL |
+| `DATABASE_POOL_MAX` | Optional; omit to auto-tune from RAM/CPU (`src/lib/runtime-profile.ts`) |
 | `AUTH_SECRET` | generated base64 value |
 | `ENCRYPTION_KEY` | the other generated base64 value |
 | `CRON_SECRET` | generated hex value |
@@ -269,6 +272,15 @@ Fill at least these values:
 | `NEXT_PUBLIC_GITHUB_URL` | your source URL, for AGPL compliance |
 | `NEXT_PUBLIC_OPERATOR_NAME` | your name or project name |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | an address you actually monitor |
+
+Docker Compose deployment (recommended for low-spec VPS hosts or keeping Neon DB):
+
+```bash
+./deploy/auto-tune.sh
+docker compose up -d --build
+```
+
+`deploy/auto-tune.sh` reads `/proc/meminfo` and `nproc` and writes `compose.override.yml` with conservative memory, swap, CPU, and Node heap limits matched to your machine.
 
 Keep `ALLOW_SIGNUPS=true` for now. You will close it after creating your
 account.
@@ -289,7 +301,7 @@ APK there or change the URL to the GitHub release asset before building.
 sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run db:migrate'
 ```
 
-`drizzle.config.ts` loads `.env.local`, then `.env.production`, then `.env`.
+`drizzle.config.ts` loads `.env.local`, then `.env`, then `.env.production`.
 The command applies migrations `0000` through `0005` in order. Confirm as the
 database superuser, so this works in a fresh shell:
 
@@ -299,9 +311,7 @@ sudo -u postgres psql -d beacon \
 ```
 
 You should see `20`. Drizzle's journal table lives in the `drizzle` schema and
-is not part of that count. A failure here usually means `DATABASE_URL` in
-`.env.production` is still the example value, or `drizzle.config.ts` is not
-finding the file because the command did not run as `beacon`.
+is not part of that count. A failure here usually means `DATABASE_URL` in `.env` is still the example value, or `drizzle.config.ts` is not finding the file.
 
 > **Never use `npm run db:push` on a production database.** It is a development
 > convenience and can drop columns. Use `db:migrate`.
@@ -427,7 +437,7 @@ A healthy response looks like:
 {"ok":true,"data":{"ranAt":"...","alertsSent":0,"geofenceRetries":0}}
 ```
 
-A `503` means `CRON_SECRET` is unset in `.env.production`; a `401` means the
+A `503` means `CRON_SECRET` is unset in `.env`; a `401` means the
 secret does not match. The timer runs at `:00`, `:10`, `:20`, and so on. Change
 `OnCalendar` in `deploy/beacon-maintenance.timer` if you prefer another
 cadence.
@@ -463,7 +473,7 @@ sudo -u postgres createdb -O beacon beacon_restore
 
 # Run pg_restore as root so it can read the 0700 backup file, but connect as
 # the beacon role so the restored tables stay owned by the application user.
-sudo sh -c '. /opt/beacon/.env.production
+sudo sh -c '. /opt/beacon/.env
   pg_restore --no-owner \
     --dbname="${DATABASE_URL%/*}/beacon_restore?sslmode=disable" \
     /var/backups/beacon/beacon-YYYYMMDDTHHMMSSZ.dump'
@@ -477,7 +487,7 @@ signed in and fetched a photo:
 
 ```bash
 sudo systemctl stop beacon
-sudo sh -c '. /opt/beacon/.env.production
+sudo sh -c '. /opt/beacon/.env
   pg_restore --clean --if-exists --no-owner --dbname="$DATABASE_URL" \
     /var/backups/beacon/beacon-YYYYMMDDTHHMMSSZ.dump'
 sudo systemctl start beacon
@@ -498,7 +508,7 @@ the background and the account cannot pair a device until it is verified.
 2. Add a sending domain or subdomain and publish the SPF/DKIM records Resend
    shows. Add DMARC when the domain is yours.
 3. Create an API key with send permission.
-4. Set in `/opt/beacon/.env.production`:
+4. Set in `.env`:
 
 ```dotenv
 EMAIL_PROVIDER_PRIORITY=resend_first
@@ -537,7 +547,7 @@ is not a substitute for email recovery.
 1. Open `https://beacon.example.com/signup`.
 2. Create the account and verify the email (or use the SQL above).
 3. Sign in, create a pairing code, and install the Android app.
-4. Set `ALLOW_SIGNUPS=false` in `.env.production`.
+4. Set `ALLOW_SIGNUPS=false` (and `SITE_MODE=private` if you want Sign In directly on `/`) in `.env`.
 5. Restart:
 
 ```bash
@@ -556,12 +566,14 @@ or build a new one on a machine with JDK 17 and Android SDK 36.
 
 ### Option A — use the published release (simplest)
 
-Set these in `.env.production`:
+Set these in `.env`:
 
 ```dotenv
-NEXT_PUBLIC_APK_URL=https://github.com/KaveeshKrishna/beacon/releases/download/v0.1.9/beacon.apk
+NEXT_PUBLIC_APK_URL=https://github.com/KaveeshKrishna/beacon/releases/latest/download/beacon.apk
 BEACON_ANDROID_UPDATE_MANIFEST_URL=https://api.github.com/repos/KaveeshKrishna/beacon/releases/latest
 ```
+
+To automate signed APK releases cleanly via GitHub Actions instead of building locally on your workstation or VPS, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (and optional `ANDROID_GOOGLE_SERVICES_JSON` for FCM) in your repository Secrets — pushes to tags like `v0.2.0` automatically test, lint, sign, checksum, and publish `beacon.apk` + `beacon.apk.sha256` via `.github/workflows/release-android.yml`.
 
 Then rebuild, because `NEXT_PUBLIC_APK_URL` is a build-time value:
 
@@ -587,7 +599,7 @@ Set:
 
 ```dotenv
 NEXT_PUBLIC_APK_URL=https://beacon.example.com/downloads/beacon.apk
-BEACON_ANDROID_VERSION=0.1.9
+BEACON_ANDROID_VERSION=0.2.0
 BEACON_ANDROID_APK_URL=https://beacon.example.com/downloads/beacon.apk
 BEACON_ANDROID_APK_SHA256=<the 64-character sha256 output>
 ```
@@ -714,9 +726,7 @@ From Vercel → **Settings → Environment Variables**, copy:
 - any `EMAIL_*`, `RELAY_*`, `RESEND_*`, `FCM_*`, and `NEXT_PUBLIC_*` values you
   want to keep
 
-Put the same `AUTH_SECRET` and `ENCRYPTION_KEY` into the VPS
-`.env.production`. `CRON_SECRET` can be regenerated because only the scheduler
-uses it.
+Put the same `AUTH_SECRET` and `ENCRYPTION_KEY` into the VPS `.env`. `CRON_SECRET` can be regenerated because only the scheduler uses it. You can also keep `DATABASE_URL` pointing directly at Neon PostgreSQL (and optionally deploy [`deploy/cloudflare-worker/`](../deploy/cloudflare-worker/README.md)) instead of dumping/restoring onto local PostgreSQL if your VPS uses an intermittent home ISP connection.
 
 If you generate a new `AUTH_SECRET`, every user must sign in again and every
 device must be re-paired. If you generate a new `ENCRYPTION_KEY`, TOTP secrets,
@@ -760,7 +770,7 @@ sudo -u postgres createdb -O beacon beacon
 # Connect as the beacon role, not postgres, so restored objects are owned by
 # the application user. Run the command as root so it can read a dump stored
 # under /root or another restricted directory.
-sudo sh -c '. /opt/beacon/.env.production
+sudo sh -c '. /opt/beacon/.env
   pg_restore --no-owner --dbname="$DATABASE_URL" /path/to/beacon-neon.dump'
 ```
 
@@ -856,19 +866,19 @@ database backup. Do not point old code at a schema it does not understand.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Invalid environment configuration` at startup | Missing or malformed variable | Compare `/opt/beacon/.env.production` with `deploy/beacon.env.example`; `ENCRYPTION_KEY` must decode to 32 bytes |
-| `502 Bad Gateway` from Caddy | Node process not running or not on port 3000 | `systemctl status beacon`; `journalctl -u beacon -n 100`; `ss -ltnp \| grep 3000` |
+| `Invalid environment configuration` at startup | Missing or malformed variable | Compare `.env` with `deploy/beacon.env.example`; `ENCRYPTION_KEY` must decode to 32 bytes |
+| `502 Bad Gateway` from Caddy | Container/Node process not running | `docker compose ps` or `systemctl status beacon`; check loopback port (`8089` / `3000`) |
 | Caddy cannot obtain a certificate | DNS not pointing at the VPS, or ports 80/443 blocked | `dig +short your.domain`; open ports in host and cloud firewalls; `journalctl -u caddy` |
 | Login redirects in a loop | `APP_URL` host differs from the browser host | Set `APP_URL` to the exact HTTPS origin and restart |
-| `403 origin_rejected` | Request came from a different origin, or the proxy headers are wrong | Use the canonical host; check the Caddyfile; never expose port 3000 directly with `TRUSTED_PROXY=forwarded` |
+| `403 origin_rejected` | Request came from a different origin, or the proxy headers are wrong | Use the canonical host; set `TRUSTED_PROXY=cloudflare` behind Cloudflare Tunnel or `forwarded` behind direct Caddy |
 | `ECONNREFUSED 127.0.0.1:5432` | PostgreSQL is down or not listening | `systemctl status postgresql`; `ss -ltnp \| grep 5432` |
 | `password authentication failed for user "beacon"` | Wrong password or `pg_hba.conf` | Reset the role password; verify the `psql` command from §4 |
-| `DATABASE_DRIVER` error or Neon-specific failure | App is trying the Neon HTTP driver against a local database | Set `DATABASE_DRIVER=postgres` and restart |
-| `npm run db:migrate` cannot find `DATABASE_URL` | `.env.production` missing or unreadable | `ls -l /opt/beacon/.env.production`; run as `beacon`; check `drizzle.config.ts` |
-| Build killed with `Killed` or out of memory | 1 GB host without swap | Add swap or set `NODE_OPTIONS=--max-old-space-size=2048` |
+| `DATABASE_DRIVER` error or Neon-specific failure | App is trying the Neon HTTP driver against a local database | Set `DATABASE_DRIVER=postgres` for local Postgres, or omit for `*.neon.tech` |
+| `npm run db:migrate` cannot find `DATABASE_URL` | `.env` missing or unreadable | `ls -la .env`; run inside app directory; check `drizzle.config.ts` |
+| Build killed with `Killed` or out of memory | 1–3 GB host without swap or uncapped build | Add swap or run `NODE_OPTIONS=--max-old-space-size=1024 npm run build` (handled automatically in `Dockerfile`) |
 | `EACCES` writing `.next` | Files owned by the wrong user | `sudo chown -R beacon:beacon /opt/beacon` |
-| Maintenance returns `503` | `CRON_SECRET` unset | Set it in `.env.production` and restart Beacon so the route reloads it |
-| Maintenance returns `401` | Scheduler secret mismatch | Update `/opt/beacon/.env.production`; rerun the service |
+| Maintenance returns `503` | `CRON_SECRET` unset | Set it in `.env` and restart Beacon so the route reloads it |
+| Maintenance returns `401` | Scheduler secret mismatch | Update `.env`; rerun the service |
 | Email never arrives | No provider, unverified domain, or wrong key | Check **Settings → Email delivery**, `email_logs`, and `journalctl -u beacon` |
 | `/api/app/update` returns `enabled:false` | No update source configured, or the manifest/assets failed to parse | Set `BEACON_ANDROID_UPDATE_MANIFEST_URL` or the explicit triple; confirm `beacon.apk` and `beacon.apk.sha256` |
 | The app still offers the old version | Response cached for 300 s; upstream cached for 900 s | Wait up to 15 minutes, or restart after changing explicit variables |
@@ -925,5 +935,4 @@ If you are an AI agent taking over this repository:
    Bind Node to `127.0.0.1`, not `0.0.0.0`.
 8. `NEXT_PUBLIC_*` values are build-time. Rebuild after changing them.
 9. Back up before every upgrade and test one restore.
-10. Do not commit `.env.production`, the keystore, APKs, dumps, or personal
-    domains.
+10. Do not commit `.env`, `.env.production`, the keystore, APKs, `google-services.json`, dumps, or personal domains.

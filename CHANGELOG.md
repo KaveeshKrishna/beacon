@@ -6,7 +6,29 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
-## Unreleased (main)
+## 0.2.0 — 2026-12-15
+
+### Fixed
+
+- **Random geofence enter/exit alerts indoors.** Removed the single-fix `"deep"` shortcut in both `src/lib/geofence-state.ts` and Android `GeofenceEvaluator`; tightened accuracy gate (`min(350, max(40, radius * 0.45))`) and `1.15σ` hysteresis (`min(max(acc * 1.15, 30), radius * 0.35)`), enforced a 20-second minimum gap between confirmation fixes (`GEOFENCE_CONFIRM_GAP_MS`) and a 150-minute pending expiration (`GEOFENCE_PENDING_TTL_MS`), eliminated unbounded `lastKnownLocation` staleness fallbacks, prevented coarse `NETWORK_PROVIDER` updates from overriding recent accurate GPS fixes, and switched `POST /api/device/locations` to chronological batch evaluation (`evaluateGeofenceBatch`).
+- **Find My direction & distance confusion.** Replaced Euler `SensorManager.getOrientation()` (which suffered gimbal lock when held upright) with 3D rotation-matrix vector projection (`CompassMath`) accounting for display rotation, sensor accuracy calibration warnings (`SENSOR_STATUS_UNRELIABLE` / `LOW`), and `TYPE_GEOMAGNETIC_ROTATION_VECTOR` / accelerometer+magnetometer fallbacks. Added live foreground origin GPS while `DirectionView` is visible, 15s automatic device refresh, a dual-pin MapLibre overview (`FindMyMap`), and explicit straight-line vs road-route labeling.
+- **Excessive phone battery drain and serverless CPU usage.** Removed the 24/7 foreground service previously launched by `instantFenceAlerts` in Automatic mode (`TrackingScheduler` now only runs `TrackingService` for Lost Mode or explicit `<15` min intervals); added Play Services `FusedLocationProviderClient` + `GeofencingClient` with hardware `Sensor.TYPE_SIGNIFICANT_MOTION` + Wi-Fi transition triggers and 25-second `PENDING` verification workers as a Play-Services-free path; added a `<=15%` low-battery GPS skip for routine fixes; coalesced heartbeat metadata and optional `fcmToken` into `POST /api/device/locations`; eliminated background `/api/mobile/devices` polling in favor of `mobileSessionActive` on runtime config; paused web tab polling when hidden (`document.visibilityState`); and avoided redundant `device_alert_state` writes.
+
+### Added
+
+- **Optional Firebase Spark FCM push wake-ups (`FcmBridge` + `BeaconMessagingService`).** Guarded cleanly so open-source builds without `google-services.json` still compile and fall back to polling (`30` / `60` min) while reducing FCM-enabled control polls to a 12-hour safety check.
+- **Private single-owner mode (`SITE_MODE=private`)** keeping marketing landing-page components intact in source while serving Sign In (or redirecting verified sessions to `/app`) on `/`, hiding public signup links when `ALLOW_SIGNUPS=false`, and excluding indexing in `robots.ts` / `sitemap.ts`. Set `TRUSTED_PROXY=cloudflare` when running behind Cloudflare Tunnel.
+- **Lost Mode & recovery upgrades.** Dashboard optional `message` and `contactNumber` on `LOST_MODE_ON` with an `ACTION_DIAL` callback button on the Android `LostScreen`, `PowerStateReceiver` for last-gasp low-battery / pre-shutdown flushes, history timeline scrub slider on the web device map, and eSIM protection guidance.
+- **Low-spec VPS Docker stack & edge resilience.** Standalone `Dockerfile`, hardened `compose.yml`, `src/lib/runtime-profile.ts` + `deploy/auto-tune.sh` (scaling pool ceiling and Node heap automatically from RAM/CPU), `.env` standard production file support, [deploy/cloudflare-worker/](deploy/cloudflare-worker/) for free Cloudflare Worker failover straight to Neon DB during home VPS outages, and `.github/workflows/release-android.yml` automated signed APK releases + JVM unit tests in CI.
+
+### Verification
+
+- Web: `npm run typecheck`, `npm run lint`, `npm test` (79 tests across 12 test files), and capped `npm run build` (`NODE_OPTIONS=--max-old-space-size=1024`) pass inside `node:22-alpine`.
+- Android JVM unit tests (`GeofenceEvaluatorTest`, `CompassHeadingTest`, etc.) and release lint/build automated cleanly in GitHub Actions (`.github/workflows/ci.yml` and `.github/workflows/release-android.yml`).
+
+---
+
+## Unreleased (pre-0.2.0 VPS prep)
 
 ### Added
 

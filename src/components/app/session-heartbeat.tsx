@@ -5,13 +5,13 @@ import { useEffect } from "react";
 
 import { ApiClientError, apiFetch } from "@/lib/client-api";
 
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 45_000;
+const MIN_CHECK_GAP_MS = 10_000;
 
 /**
  * Detects a browser session that was revoked from another tab or a different
- * device. Without this the dashboard keeps rendering server data until the
- * next navigation; the API would reject that navigation, but an idle tab would
- * look signed in indefinitely.
+ * device. Pauses background ticks while the tab is hidden so idle browser tabs
+ * do not consume server or database resources.
  */
 export function SessionHeartbeat() {
   const router = useRouter();
@@ -20,10 +20,16 @@ export function SessionHeartbeat() {
   useEffect(() => {
     let stopped = false;
     let inFlight = false;
+    let lastCheckedAt = 0;
 
-    async function check() {
+    async function check(force = false) {
       if (stopped || inFlight) return;
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < MIN_CHECK_GAP_MS) return;
+
       inFlight = true;
+      lastCheckedAt = now;
       try {
         await apiFetch<{ sessionId: string; expiresAt: string }>(
           "/api/auth/session",
@@ -42,11 +48,13 @@ export function SessionHeartbeat() {
     }
 
     function onVisible() {
-      if (document.visibilityState === "visible") void check();
+      if (document.visibilityState === "visible") void check(false);
     }
 
-    void check();
-    const timer = window.setInterval(() => void check(), HEARTBEAT_MS);
+    void check(true);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void check(false);
+    }, HEARTBEAT_MS);
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
 

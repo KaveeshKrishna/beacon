@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -62,6 +62,16 @@ function dashboardUrl(deviceId: string): string {
   return `${getEnv().APP_URL.replace(/\/$/, "")}/app/devices/${deviceId}`;
 }
 
+export type GeofenceEvaluationFix = {
+  latitude: number;
+  longitude: number;
+  accuracyM: number;
+  recordedAt: Date;
+  locationId: number | null;
+};
+
+const MAX_LIVE_GEOFENCE_EMAIL_AGE_MS = 24 * 3_600_000;
+
 export async function evaluateGeofences(input: {
   deviceId: string;
   deviceName: string;
@@ -71,6 +81,33 @@ export async function evaluateGeofences(input: {
   recordedAt: Date;
   locationId: number | null;
 }): Promise<void> {
+  return evaluateGeofenceBatch({
+    deviceId: input.deviceId,
+    deviceName: input.deviceName,
+    fixes: [
+      {
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyM: input.accuracyM,
+        recordedAt: input.recordedAt,
+        locationId: input.locationId,
+      },
+    ],
+  });
+}
+
+/**
+ * Evaluates a chronological list of newly inserted fixes against all fences
+ * for one device. Fetching the fences once per upload avoids redundant Neon
+ * queries when a verification fix or short offline batch arrives together.
+ */
+export async function evaluateGeofenceBatch(input: {
+  deviceId: string;
+  deviceName: string;
+  fixes: GeofenceEvaluationFix[];
+}): Promise<void> {
+  if (input.fixes.length === 0) return;
+
   const rows = await db()
     .select({ geofence: geofences, user: users })
     .from(geofences)
@@ -79,69 +116,80 @@ export async function evaluateGeofences(input: {
     .where(eq(geofences.deviceId, input.deviceId));
 
   for (const { geofence, user } of rows) {
-    const decision = await claimGeofenceDecision(
-      geofence,
-      input.latitude,
-      input.longitude,
-      input.accuracyM,
-      input.recordedAt,
-    );
-    if (!decision || decision.transition === null) continue;
+    let currentFence = geofence;
 
-    const inside = decision.transition === "enter";
-    const type = decision.transition;
+    for (const fix of input.fixes) {
+      const outcome = await claimGeofenceDecision(
+        currentFence,
+        fix.latitude,
+        fix.longitude,
+        fix.accuracyM,
+        fix.recordedAt,
+      );
+      if (!outcome) break;
+      currentFence = outcome.fence;
 
-    let eventId: number | null = null;
-    try {
-      const [event] = await db()
-        .insert(geofenceEvents)
-        .values({
+      const { decision } = outcome;
+      if (decision.transition === null) continue;
+
+      const inside = decision.transition === "enter";
+      const type = decision.transition;
+
+      let eventId: number | null = null;
+      try {
+        const [event] = await db()
+          .insert(geofenceEvents)
+          .values({
+            geofenceId: geofence.id,
+            deviceId: input.deviceId,
+            type,
+            occurredAt: fix.recordedAt,
+            locationId: fix.locationId,
+          })
+          .returning({ id: geofenceEvents.id });
+        eventId = event?.id ?? null;
+      } catch (error) {
+        logger.warn("geofence", "Could not record geofence event", {
           geofenceId: geofence.id,
-          deviceId: input.deviceId,
-          type,
-          occurredAt: input.recordedAt,
-          locationId: input.locationId,
-        })
-        .returning({ id: geofenceEvents.id });
-      eventId = event?.id ?? null;
-    } catch (error) {
-      logger.warn("geofence", "Could not record geofence event", {
-        geofenceId: geofence.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
-    const notify =
-      user.notifyGeofence &&
-      (inside ? geofence.notifyOnEnter : geofence.notifyOnExit);
-    if (!notify) continue;
-
-    try {
-      await sendTransactionalEmail({
-        to: user.email,
-        userId: user.id,
-        priority: user.emailProviderPriority,
-        payload: {
-          template: "geofence",
-          data: {
-            name: user.name,
-            deviceName: input.deviceName,
-            geofenceName: geofence.name,
-            event: inside ? "entered" : "left",
-            when: formatDateTime(input.recordedAt, user.timezone),
-            url: dashboardUrl(input.deviceId),
-            mapsUrl: googleMapsUrl(input.latitude, input.longitude),
-          },
-        },
-      });
-      if (eventId !== null) {
-        await db()
-          .update(geofenceEvents)
-          .set({ notifiedAt: new Date() })
-          .where(eq(geofenceEvents.id, eventId));
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
-    } catch {
-      // The event remains in the log with notified_at = null for inspection.
+
+      const staleForEmail =
+        Date.now() - fix.recordedAt.getTime() > MAX_LIVE_GEOFENCE_EMAIL_AGE_MS;
+      const notify =
+        !staleForEmail &&
+        user.notifyGeofence &&
+        (inside ? geofence.notifyOnEnter : geofence.notifyOnExit);
+      if (!notify) continue;
+
+      try {
+        await sendTransactionalEmail({
+          to: user.email,
+          userId: user.id,
+          priority: user.emailProviderPriority,
+          payload: {
+            template: "geofence",
+            data: {
+              name: user.name,
+              deviceName: input.deviceName,
+              geofenceName: geofence.name,
+              event: inside ? "entered" : "left",
+              when: formatDateTime(fix.recordedAt, user.timezone),
+              url: dashboardUrl(input.deviceId),
+              mapsUrl: googleMapsUrl(fix.latitude, fix.longitude),
+            },
+          },
+        });
+        if (eventId !== null) {
+          await db()
+            .update(geofenceEvents)
+            .set({ notifiedAt: new Date() })
+            .where(eq(geofenceEvents.id, eventId));
+        }
+      } catch {
+        // The event remains in the log with notified_at = null for inspection.
+      }
     }
   }
 }
@@ -182,22 +230,24 @@ async function claimGeofenceDecision(
   longitude: number,
   accuracyM: number,
   recordedAt: Date,
-): Promise<GeofenceDecision | null> {
+): Promise<{ decision: GeofenceDecision; fence: typeof geofences.$inferSelect } | null> {
+  let working = initial;
   let current = snapshotOf(initial);
 
   for (let attempt = 0; attempt < GEOFENCE_CLAIM_ATTEMPTS; attempt += 1) {
     const decision = evaluateGeofenceState(current, {
       distanceM: haversineMeters(
         { latitude, longitude },
-        { latitude: initial.centerLat, longitude: initial.centerLon },
+        { latitude: working.centerLat, longitude: working.centerLon },
       ),
       accuracyM,
       recordedAt,
-      radiusM: initial.radiusM,
+      radiusM: working.radiusM,
     });
 
-    if (sameState(current, decision.state)) return decision;
+    if (sameState(current, decision.state)) return { decision, fence: working };
 
+    const updatedAt = new Date();
     const claimed = await db()
       .update(geofences)
       .set({
@@ -205,11 +255,11 @@ async function claimGeofenceDecision(
         pendingInside: decision.state.pendingInside,
         pendingSince: decision.state.pendingSince,
         lastFixAt: decision.state.lastFixAt,
-        updatedAt: new Date(),
+        updatedAt,
       })
       .where(
         and(
-          eq(geofences.id, initial.id),
+          eq(geofences.id, working.id),
           current.lastFixAt
             ? eq(geofences.lastFixAt, current.lastFixAt)
             : isNull(geofences.lastFixAt),
@@ -223,15 +273,28 @@ async function claimGeofenceDecision(
       )
       .returning({ id: geofences.id });
 
-    if (claimed.length > 0) return decision;
+    if (claimed.length > 0) {
+      return {
+        decision,
+        fence: {
+          ...working,
+          lastInside: decision.state.inside,
+          pendingInside: decision.state.pendingInside,
+          pendingSince: decision.state.pendingSince,
+          lastFixAt: decision.state.lastFixAt,
+          updatedAt,
+        },
+      };
+    }
 
     const rows = await db()
       .select()
       .from(geofences)
-      .where(eq(geofences.id, initial.id))
+      .where(eq(geofences.id, working.id))
       .limit(1);
     const fresh = rows[0];
     if (!fresh) return null;
+    working = fresh;
     current = snapshotOf(fresh);
   }
 
@@ -457,7 +520,12 @@ export async function markDeviceAlertResolved(deviceId: string): Promise<void> {
   await db()
     .update(deviceAlertState)
     .set({ offlineAt: null, updatedAt: new Date() })
-    .where(eq(deviceAlertState.deviceId, deviceId));
+    .where(
+      and(
+        eq(deviceAlertState.deviceId, deviceId),
+        isNotNull(deviceAlertState.offlineAt),
+      ),
+    );
 }
 
 export async function countLocationsForDevice(deviceId: string): Promise<number> {

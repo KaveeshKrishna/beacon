@@ -1,7 +1,10 @@
 package dev.beacon.app.sync
 
 import android.content.Context
+import dev.beacon.app.BuildConfig
 import dev.beacon.app.core.AppPreferences
+import dev.beacon.app.core.GeofenceDecisionReason
+import dev.beacon.app.data.DeviceStatus
 import dev.beacon.app.data.DeviceStatusReader
 import dev.beacon.app.data.LocationPoint
 import dev.beacon.app.data.QueueStore
@@ -88,13 +91,17 @@ class SyncEngine(
             var batches = 0
             while (queue.count() > 0 && batches < MAX_FLUSH_BATCHES) {
                 batches += 1
-                when (val result = flushQueue(pairing.serverUrl, pairing.token)) {
+                when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
                     is FlushResult.Success -> {
                         commands += result.commands
                         if (result.config != null) config = result.config
                         sentSomething = true
+                        val now = System.currentTimeMillis()
                         prefs.lastError = null
-                        prefs.lastSyncAt = System.currentTimeMillis()
+                        prefs.lastSyncAt = now
+                        // The location endpoint records battery, network, SIM,
+                        // versions, and optional FCM token in the same write.
+                        prefs.lastHeartbeatAt = now
                         if (result.dropped > 0) {
                             droppedCount += result.dropped
                             droppedMessage = result.message
@@ -113,11 +120,11 @@ class SyncEngine(
                 }
             }
 
-            val heartbeatDue = System.currentTimeMillis() - prefs.lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS
-            // A non-empty queue is not a reason to skip the heartbeat. If the
-            // flush failed, `retry` already suppresses this request; if it
-            // succeeded but more than one batch remains, the heartbeat still
-            // supplies commands and config.
+            val pendingFcm = prefs.fcmToken?.takeIf { !prefs.fcmTokenSynced }
+            val heartbeatDue = !sentSomething && (
+                System.currentTimeMillis() - prefs.lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS ||
+                    pendingFcm != null
+                )
             if (!retry && heartbeatDue) {
                 when (
                     val result = api.heartbeat(
@@ -127,8 +134,9 @@ class SyncEngine(
                         isCharging = status.isCharging,
                         networkType = status.networkType,
                         simState = status.simState,
-                        appVersion = dev.beacon.app.BuildConfig.VERSION_NAME,
+                        appVersion = BuildConfig.VERSION_NAME,
                         androidVersion = android.os.Build.VERSION.RELEASE,
+                        fcmToken = pendingFcm,
                     )
                 ) {
                     is ApiResult.Success -> {
@@ -136,6 +144,7 @@ class SyncEngine(
                         config = result.value.config
                         sentSomething = true
                         prefs.lastHeartbeatAt = System.currentTimeMillis()
+                        if (pendingFcm != null) prefs.fcmTokenSynced = true
                         prefs.lastError = null
                     }
                     is ApiResult.Failure -> {
@@ -249,7 +258,7 @@ class SyncEngine(
             }
 
         if (needsAnotherFlush && hasInternet && queue.count() > 0) {
-            when (val result = flushQueue(pairing.serverUrl, pairing.token)) {
+            when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
                 is FlushResult.Success -> {
                     prefs.lastSyncAt = System.currentTimeMillis()
                     prefs.lastError = null
@@ -289,21 +298,28 @@ class SyncEngine(
     private suspend fun flushQueue(
         serverUrl: String,
         token: String,
+        status: DeviceStatus,
     ): FlushResult {
         val pending = queue.pending(MAX_BATCH)
         if (pending.isEmpty()) {
             return FlushResult.Success(emptyList(), null)
         }
         val ids = pending.map { it.id }
+        val fcmToSend = prefs.fcmToken?.takeIf { !prefs.fcmTokenSynced }
         return when (
             val result = api.sync(
                 serverUrl = serverUrl,
                 token = token,
                 points = pending.map { it.payload },
+                simState = status.simState,
+                appVersion = BuildConfig.VERSION_NAME,
+                androidVersion = android.os.Build.VERSION.RELEASE,
+                fcmToken = fcmToSend,
             )
         ) {
             is ApiResult.Success -> {
                 queue.delete(ids)
+                if (fcmToSend != null) prefs.fcmTokenSynced = true
                 FlushResult.Success(result.value.commands, result.value.config)
             }
             is ApiResult.Failure -> {
@@ -344,7 +360,13 @@ class SyncEngine(
 
     private fun applyConfig(config: DeviceConfig, point: LocationPoint?) {
         prefs.offlineAlertMinutes = config.offlineAlertMinutes
-        prefs.fallbackSmsNumber = config.fallbackSmsNumber
+        if (config.fallbackSmsProvided) {
+            prefs.fallbackSmsNumber = config.fallbackSmsNumber
+        }
+
+        if (!config.mobileSessionActive && prefs.mobileSession != null) {
+            prefs.mobileSession = null
+        }
 
         val intervalBefore = prefs.effectiveIntervalMinutes()
         val profileChanged = prefs.trackingProfile != config.trackingProfile
@@ -357,27 +379,40 @@ class SyncEngine(
         val lostModeChanged = prefs.lostMode != config.lostMode
         if (lostModeChanged) {
             prefs.lostMode = config.lostMode
+            if (!config.lostMode) {
+                prefs.ownerCallbackNumber = null
+            }
         }
 
         val fencesChanged = prefs.geofences != config.geofences
         prefs.geofences = config.geofences
         if (point != null) {
-            prefs.updateGeofenceState(
+            val decision = prefs.observeGeofence(
                 latitude = point.latitude,
                 longitude = point.longitude,
                 accuracyM = point.accuracyM,
                 recordedAt = point.recordedAt,
             )
+            if (decision.reason == GeofenceDecisionReason.PENDING &&
+                prefs.instantFenceAlerts &&
+                !TrackingScheduler.shouldRunForegroundService(prefs)
+            ) {
+                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L)
+            }
         } else if (fencesChanged) {
             // Without a fix the current fence is unknown. Treat the device as
             // away from all fences so the next check-in is the attentive one.
             prefs.clearGeofenceState()
         }
 
+        val controlIntervalMismatch =
+            prefs.fcmTokenSynced && prefs.scheduledControlMinutes in 1..60
+
         if (intervalBefore != prefs.effectiveIntervalMinutes() ||
             profileChanged ||
             lostModeChanged ||
-            fencesChanged
+            fencesChanged ||
+            controlIntervalMismatch
         ) {
             TrackingScheduler.scheduleFromPreferences(context, prefs)
         }
@@ -411,7 +446,7 @@ class SyncEngine(
         val mutex = Mutex()
         const val MAX_BATCH = 200
         const val MAX_FLUSH_BATCHES = 5
-        const val HEARTBEAT_INTERVAL_MS = 10 * 60_000L
+        const val HEARTBEAT_INTERVAL_MS = 25 * 60_000L
         val PERMANENT_REJECTION_STATUSES = setOf(400, 413, 415, 422)
     }
 }

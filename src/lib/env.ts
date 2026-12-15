@@ -32,20 +32,32 @@ const envSchema = z.object({
    * selects `postgres`.
    */
   DATABASE_DRIVER: z.enum(["neon", "postgres"]).optional(),
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+  /**
+   * Optional explicit PostgreSQL pool ceiling. When unset, Beacon scales the
+   * pool automatically based on container/host RAM and CPU cores.
+   */
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).optional(),
   AUTH_SECRET: z.string().min(32),
   /**
    * Which proxy headers may be trusted for the client IP.
    *
-   * - vercel:    only when the process runs on Vercel (VERCEL=1)
-   * - forwarded: a reverse proxy in front of the app appends/overwrites
-   *              X-Forwarded-For with the real peer address
-   * - none:      never trust forwarded headers
-   *
-   * Trusting a header a client can set makes IP rate limits bypassable, so the
-   * default is deliberately platform-scoped.
+   * - vercel:     only when the process runs on Vercel (VERCEL=1)
+   * - forwarded:  a reverse proxy in front of the app overwrites/appends
+   *               X-Forwarded-For / X-Real-IP with the real peer address
+   * - cloudflare: trust Cloudflare's CF-Connecting-IP header (when all traffic
+   *               arrives via Cloudflare Tunnel / CDN)
+   * - none:       never trust forwarded headers
    */
-  TRUSTED_PROXY: z.enum(["vercel", "forwarded", "none"]).default("vercel"),
+  TRUSTED_PROXY: z
+    .enum(["vercel", "forwarded", "cloudflare", "none"])
+    .default("vercel"),
+  /**
+   * Controls the unauthenticated root page (/):
+   * - public:  full marketing landing page + links
+   * - private: personal/family instance — redirects `/` straight to Sign In
+   *            (or `/app` when signed in) while keeping marketing code intact
+   */
+  SITE_MODE: z.enum(["public", "private"]).default("public"),
   ENCRYPTION_KEY: z
     .string()
     .refine((value) => {

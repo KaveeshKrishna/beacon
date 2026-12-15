@@ -1,0 +1,13 @@
+name = "beacon-edge-failover"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+workers_dev = false
+
+# Attach this Worker to your proxied domain in Cloudflare Dashboard or uncomment:
+# routes = [
+#   { pattern = "beacon.example.com/api/device/*", zone_name = "example.com" }
+# ]
+#
+# Configure secrets cleanly (never put them in wrangler.toml):
+#   npx wrangler secret put DATABASE_URL
+#   npx wrangler secret put AUTH_SECRET

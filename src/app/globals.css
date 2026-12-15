@@ -432,3 +432,24 @@ a {
   background: var(--accent);
   animation: ping-soft 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
+
+.beacon-marker__history-dot {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--info);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--info) 45%, transparent), 0 4px 12px rgb(0 0 0 / 0.3);
+}
+
+.beacon-range {
+  accent-color: var(--accent);
+  height: 1.5rem;
+  cursor: pointer;
+}
+
+.beacon-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}

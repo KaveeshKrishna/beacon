@@ -1,0 +1,20 @@
+{
+  "name": "beacon-edge-failover",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Cloudflare Worker edge failover that buffers Beacon device ingest into Neon PostgreSQL when the home VPS origin is unreachable.",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.173.1"
+  }
+}

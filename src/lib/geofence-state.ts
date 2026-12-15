@@ -5,32 +5,35 @@
  * device cannot disagree with the state that produces alerts. Keeping this
  * module free of database and framework imports makes every rule unit-testable.
  *
- * The problem this solves: a fix is not a precise point. A phone sitting in a
- * house with a 250 m fence can report positions tens of metres either side of
- * the edge all day. Treating each fix as truth produces enter/exit spam. A
- * state change therefore needs:
+ * A phone sitting indoors can receive noisy Wi-Fi or cell-tower fixes that jump
+ * hundreds of metres with optimistic reported accuracy. To eliminate false
+ * enter/exit alerts while still noticing real departures quickly:
  *
- * 1. enough accuracy for the fence size,
- * 2. a position beyond a noise margin, and
- * 3. a second consistent reading for shallow (edge-adjacent) transitions.
+ * 1. reject fixes too inaccurate for the fence radius,
+ * 2. apply a 95%-confidence hysteresis margin around the boundary,
+ * 3. require two consecutive consistent readings separated by at least
+ *    GEOFENCE_CONFIRM_GAP_MS (no single-fix deep bypass), and
+ * 4. expire stale pending candidates after GEOFENCE_PENDING_TTL_MS.
  */
 
 export const GEOFENCE_CONFIRM_READINGS = 2;
+export const GEOFENCE_CONFIRM_GAP_MS = 20_000;
+export const GEOFENCE_PENDING_TTL_MS = 150 * 60_000;
 
 /** Accuracy worse than this cannot move a fence of the given radius. */
 export function accuracyLimitM(radiusM: number): number {
-  return Math.max(40, Math.min(500, Math.max(1, radiusM) * 0.5));
+  return Math.max(40, Math.min(350, Math.max(1, radiusM) * 0.45));
 }
 
 /**
- * The deadband around the radius. It scales with reported accuracy so a noisy
- * fix needs a larger move before it can change state, but never exceeds a
- * third of the radius, which would make small fences unusable.
+ * The deadband around the radius. Android's reported accuracy is ~68% (1-sigma),
+ * so scaling by 1.15 keeps routine indoor drift inside the deadband while
+ * capping at 35% of the radius so small fences remain usable.
  */
 export function hysteresisMarginM(radiusM: number, accuracyM: number): number {
   const radius = Math.max(1, radiusM);
   const accuracy = Number.isFinite(accuracyM) && accuracyM > 0 ? accuracyM : 2_000;
-  return Math.min(Math.max(accuracy * 0.75, 25), radius * 0.35);
+  return Math.min(Math.max(accuracy * 1.15, 30), radius * 0.35);
 }
 
 export type GeofenceStateSnapshot = {
@@ -56,8 +59,7 @@ export type GeofenceDecisionReason =
   | "baseline"
   | "stable"
   | "pending"
-  | "confirmed"
-  | "deep";
+  | "confirmed";
 
 export type GeofenceDecision = {
   state: GeofenceStateSnapshot;
@@ -157,36 +159,37 @@ export function evaluateGeofenceState(
     };
   }
 
-  const deep =
-    (candidate && distanceM <= radiusM - 2 * marginM) ||
-    (!candidate && distanceM >= radiusM + 2 * marginM);
+  if (current.pendingInside === candidate && current.pendingSince) {
+    const elapsedMs = recordedAt.getTime() - current.pendingSince.getTime();
+    if (elapsedMs >= GEOFENCE_CONFIRM_GAP_MS && elapsedMs <= GEOFENCE_PENDING_TTL_MS) {
+      // Two consistent readings separated by at least the confirmation gap
+      // confirm the crossing without allowing single-fix glitches or rapid
+      // dual-provider bursts to misfire.
+      return {
+        state: {
+          inside: candidate,
+          pendingInside: null,
+          pendingSince: null,
+          lastFixAt: recordedAt,
+        },
+        transition: candidate ? "enter" : "exit",
+        reason: "confirmed",
+      };
+    }
 
-  if (deep) {
-    return {
-      state: {
-        inside: candidate,
-        pendingInside: null,
-        pendingSince: null,
-        lastFixAt: recordedAt,
-      },
-      transition: candidate ? "enter" : "exit",
-      reason: "deep",
-    };
-  }
-
-  if (current.pendingInside === candidate) {
-    // A second consecutive reading in the same direction confirms the
-    // crossing. This is what rejects a single jittery or spoofed fix.
-    return {
-      state: {
-        inside: candidate,
-        pendingInside: null,
-        pendingSince: null,
-        lastFixAt: recordedAt,
-      },
-      transition: candidate ? "enter" : "exit",
-      reason: "confirmed",
-    };
+    if (elapsedMs < GEOFENCE_CONFIRM_GAP_MS) {
+      // Preserve pendingSince so a genuine verification fix after the gap
+      // still confirms on schedule.
+      return {
+        state: {
+          ...withWatermark,
+          pendingInside: candidate,
+          pendingSince: current.pendingSince,
+        },
+        transition: null,
+        reason: "pending",
+      };
+    }
   }
 
   return {

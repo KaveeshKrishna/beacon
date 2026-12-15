@@ -835,7 +835,7 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
         container.refresh()
         _feedback.value = Feedback(
             if (enabled) {
-                "Instant fence alerts are on. A short foreground check runs while fences are configured."
+                "Instant fence alerts are on using low-power OS geofencing and motion triggers."
             } else {
                 "Instant fence alerts are off. Fence changes are seen at the next check-in."
             },

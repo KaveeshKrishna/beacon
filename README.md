@@ -8,7 +8,7 @@ Beacon is designed for the worst day: the phone is lost or stolen, mobile data i
 [![Next.js](https://img.shields.io/badge/Next.js-15.5-000)](https://nextjs.org)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84)](https://developer.android.com)
 
-> **Status:** `v0.1.9` is a complete, self-hostable vertical slice. It has not yet been through an independent security audit. Read [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before relying on it in a real emergency.
+> **Status:** `v0.2.0` brings automated GitHub Release APK signing, optional Firebase Spark FCM push wake-ups, battery-frugal OS geofencing & hardware motion triggers, 3D tilt-compensated Find My compass with a dual-pin live map, `SITE_MODE=private` single-owner mode, auto-tuned low-spec VPS Docker deployment, and Cloudflare Worker Neon DB outage failover. It has not yet had an independent security audit; read [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before relying on it in an emergency.
 >
 > **Installing on a VPS?** Start with [docs/VPS.md](docs/VPS.md). The Android
 > release signing key is not in this repository; read
@@ -22,20 +22,20 @@ Beacon is designed for the worst day: the phone is lost or stolen, mobile data i
 | --- | --- |
 | Tracking | Foreground service in lost mode, WorkManager baseline otherwise, configurable tracking profiles, mocked-location flagging |
 | Offline | Encrypted SQLite queue (Android Keystore AES-GCM), ordered upload, duplicate-safe ingestion, last-known location preserved across outages |
-| Control | Locate now, ring, lock screen, lost mode, owner message, sync now, photo request; profile-based command polling (15 minutes standard, 30 on battery priority) even without the foreground service |
+| Control | Locate now, ring, lock screen, lost mode (optional message & callback phone), owner message, sync now, photo request; `<2 s` wake-ups with optional Firebase Spark FCM push, or low-cost fallback command polling (`30` / `60` min) |
 | Photos | User-mediated camera capture, JPEG validation, AES-256-GCM at rest, per-device cap and 30-day retention |
-| Geofences | Server-side accuracy-gated enter/exit evaluation with hysteresis and two-fix debouncing, deduplicated events, in-app and email notifications, opt-out instant fence alerts, map-drawn circular fences with a draggable radius |
-| Check-in | Automatic takes 2-minute fixes near fence edges and network-first 5-minute fixes elsewhere, with a once-a-minute cadence ticker; independent 1–120 minute inside/outside overrides and fixed 1–120 minute intervals; foreground service under 15 minutes |
+| Geofences | Accuracy-gated enter/exit evaluation (`1.15σ` hysteresis, `20 s` confirmation gap, no single-fix bypass) on both phone and server, deduplicated events, in-app and email notifications, battery-friendly Play Services OS geofencing & `SignificantMotion` + Wi-Fi edge triggers, map-drawn circular fences |
+| Check-in | Automatic adapts between inside-fence and outside-fence intervals via WorkManager (`15–120` min) with hardware motion + Wi-Fi arrival/departure checks and coalesced location/heartbeat syncs; optional fixed intervals (`<15` min via FGS) |
 | Devices | One account with multiple phones; install fingerprint reuses the existing device row after reinstall or re-pair; browser-confirmed reconnect restores tracking without a duplicate; revoke a browser session or one device's app access |
-| Lost mode | Server-enforced read-only device state; live fixes and 2-minute command polls where Android allows the service; the phone cannot read sibling devices, change fences, or unpair itself |
-| SIM resilience | Immediate check-in on SIM-state change; opt-in screen lock on SIM removal; honest documentation that GPS alone cannot carry data after the SIM is removed |
-| Accounts | Argon2id passwords, opaque sessions, TOTP, email OTP, recovery codes, session management, audit log |
-| Find My | Browser-approved account link, linked-device list, distance and true-north compass direction, Maps hand-off |
+| Lost mode | Server-enforced read-only device state; live 30s high-accuracy fixes, owner callback dial button, and last-gasp low-battery/shutdown sync; the phone cannot read sibling devices, change fences, or unpair itself |
+| SIM resilience | Immediate check-in on SIM-state change; opt-in screen lock on SIM removal; eSIM guidance alongside honest documentation of cellular constraints |
+| Accounts | Argon2id passwords, opaque sessions, TOTP, email OTP, recovery codes, session management, audit log, `SITE_MODE=private` direct Sign-In root |
+| Find My | Browser-approved account link, linked-device list, live foreground origin GPS, dual-pin MapLibre map, 3D tilt-compensated true-north compass with calibration warning, straight-line distance + Google Maps/OSM road hand-off |
 | Recovery | Tier 1 MFA reset from a linked phone after seven days, biometric plus password, all other sessions revoked |
 | Updates | In-app download with SHA-256 and signing-certificate verification, then Android's mandatory install confirmation |
 | Email | Relay-first / Resend-first / single-provider modes, retry and failover, per-user override, delivery log |
 | UI | Responsive dark/light dashboard, MapLibre + OpenFreeMap (no API key), Google Maps hand-off |
-| Ops | Health checks, retention cron, rate limits, audit trail, VPS (systemd + Caddy) or Vercel + Neon deployment |
+| Ops | Health checks, retention cron, rate limits, audit trail, auto-tuned Docker Compose + Caddy/Cloudflare Tunnel, Cloudflare Worker Neon outage failover, or Vercel + Neon |
 
 ## Architecture
 
@@ -106,11 +106,7 @@ Two paths are supported:
 
 ### VPS (recommended for a private instance)
 
-A single Linux host running Node.js 22, PostgreSQL, Caddy, and systemd. The
-repository includes the unit files, Caddy configuration, maintenance timer,
-and backup timer in [`deploy/`](deploy/). The complete runbook is
-[docs/VPS.md](docs/VPS.md); it covers a fresh install, HTTPS, email, APK
-hosting, backups, upgrades, and migrating an existing Neon database.
+A Linux VPS or old laptop running Docker Compose (`Dockerfile`, `compose.yml`, and `deploy/auto-tune.sh` auto-sizing Node heap and DB pool to RAM/CPU) with Caddy or Cloudflare Tunnel — keeping your database either on local PostgreSQL or on **Neon** (plus optional zero-cost Cloudflare Worker failover so locations keep saving even if the home server goes offline). See [docs/VPS.md](docs/VPS.md) and [deploy/cloudflare-worker/README.md](deploy/cloudflare-worker/README.md).
 
 ### Vercel + Neon
 
@@ -175,7 +171,9 @@ scripts/               Brand asset generation
 | [docs/EMAIL.md](docs/EMAIL.md) | Relay and Resend setup, priority, failover, logs |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Monitoring, key rotation, incidents, retention |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | What Android and hosting cannot do |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Planned work after `v0.1.9` |
+| [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) | Optional Firebase Spark push wake-ups (`FCM`) and GitHub Release integration |
+| [deploy/cloudflare-worker/README.md](deploy/cloudflare-worker/README.md) | Free edge failover writing directly to Neon DB if your home VPS goes offline |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Planned work after `v0.2.0` |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and security policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow and review standards |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community expectations and enforcement |

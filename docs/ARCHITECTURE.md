@@ -147,7 +147,7 @@ Android SyncEngine
 
 `client_point_id` is generated on the phone. Retries after a timeout therefore insert nothing new: the count comes back as `duplicates` and the client still deletes the batch. The queue deletes rows only after a successful HTTP response, so a crash between upload and delete is safe. A batch whose newest point is a duplicate does no geofence work at all.
 
-Geofence evaluation is server-side on ingest, but the phone keeps an encrypted cache of fence geometry and the same confirmed/pending state. Both sides apply the same rules in `src/lib/geofence-state.ts` and `GeofenceEvaluator`: an accuracy gate, a hysteresis margin around the radius, two consecutive readings for a shallow crossing, an immediate deep crossing, a first-observation baseline, and a monotonic `last_fix_at` watermark. The server claims each state change with a compare-and-set update, so concurrent `after()` tasks cannot both emit the same event. In Automatic mode with the default **Instant fence alerts**, a foreground watcher samples every two minutes near a boundary and uploads immediately after a confirmed crossing, so the server sees the event without waiting for the next scheduled check-in. Deep inside or far outside it samples every five minutes and prefers the network provider. If the watcher is off or Android refuses the service, the transition is noticed at the next check-in. The watcher is opt-out because it requires a foreground-service notification.
+Geofence evaluation is server-side on ingest (`evaluateGeofenceBatch`, evaluating every newly inserted fix chronologically in one database round trip), while the phone keeps an encrypted cache of fence geometry and the same confirmed/pending state. Both sides apply the exact same rules in `src/lib/geofence-state.ts` and `GeofenceEvaluator`: a `40–350 m` accuracy gate (`min(350, max(40, radius * 0.45))`), a `1.15σ` hysteresis margin (`min(max(accuracy * 1.15, 30), radius * 0.35)`), two consecutive consistent readings separated by at least `20 s` (`PENDING` expiry after `150 min`, with **no** single-fix `deep` bypass), a first-observation baseline, and a monotonic `last_fix_at` watermark. The server claims each state change with a compare-and-set update, so concurrent `after()` tasks cannot both emit the same event. When **Instant fence alerts** are enabled on Android `v0.2.0+`, Beacon registers Play Services `GeofencingClient` transitions and hardware `Sensor.TYPE_SIGNIFICANT_MOTION` + Wi-Fi edge triggers (scheduling a 25-second verification worker whenever a reading enters `PENDING`) rather than running a 24/7 foreground service.
 
 ### Command lifecycle
 
@@ -159,8 +159,8 @@ pending ──claim──▶ delivered ──ack──▶ completed
    └──expiry──▶ expired ◀──expiry──┘
 ```
 
-- A dashboard POST inserts the row and calls FCM if a token exists (server-side only; the v0.1.9 Android client does not register a token).
-- The device claims commands on every location upload, heartbeat, and polling cycle. Lost mode polls every two minutes, the instant-fence watcher every five minutes, and a control worker every 15 minutes (30 on the `low` profile) when no foreground service runs.
+- A dashboard POST inserts the row and sends a high-priority FCM data push (`{ type: "command", commandId, commandType }`) if the device registered an FCM token and the server has Firebase credentials configured.
+- The device claims commands on every location upload, coalesced/periodic heartbeat, FCM push wake-up, and polling cycle. Lost mode polls every two minutes; otherwise `BeaconControlWorker` polls every 12 hours when FCM push is active, or 30 minutes (`60` on the `low` profile) without FCM.
 - `claimPendingCommands` updates `pending → delivered` in the same transaction window as the read, so two concurrent claims cannot both return the same row in practice.
 - The Android handler returns an ack with `completed`, `failed`, `unsupported`, or `deferred`.
 - Lost-mode status changes immediately in the dashboard; execution is still confirmed by the device. The UI says so explicitly.
@@ -291,17 +291,18 @@ dev.beacon.app/
   MainActivity.kt          permissions, camera intent, deep links
   core/                    prefs, Keystore crypto, state model
   data/                    queue, device status reader, point model
-  location/                sampler, WorkManager scheduler
-  tracking/                lost-mode and fence-watch foreground service
+  location/                Fused/platform sampler, WorkManager scheduler, 3D compass, Play/motion geofencing
+  push/                    optional Firebase Messaging wake-up service & safe bridge
+  tracking/                lost-mode and explicit sub-15m interval foreground service
   update/                  update manifest, verified download, PackageInstaller session
-  sync/                    sync engine, command handler
+  sync/                    sync engine, coalesced telemetry, command handler
   network/                 HTTPS client, API models
   notifications/           channels, alarm, actions
   security/                device admin
   sms/                     best-effort fallback
   media/                   photo processing, alarm player
-  work/                    worker + boot receiver
-  ui/                      Compose screens, theme, components
+  work/                    location worker, control worker, boot, SIM, and power-state receivers
+  ui/                      Compose screens, theme, view model; dual-pin Find My & geofence maps
 ```
 
 Key design choices:
@@ -309,7 +310,7 @@ Key design choices:
 - **No DI framework.** `AppContainer` is constructed once in `Application`; workers and services reach it through the application cast. This keeps startup predictable and avoids reflection in release builds.
 - **No Room.** The offline queue is one table with a hand-written `SQLiteOpenHelper`. The payload is already encrypted JSON; an ORM would add code without adding safety.
 - **No Retrofit.** A handful of endpoints and one JSON envelope do not justify the dependency. Timeouts, redirect rejection, and response-size limits are explicit.
-- **Foreground service only when the schedule needs it.** Lost mode, a fixed interval under 15 minutes, or the opt-out instant-fence watcher start the service. A notification is a battery and privacy cost that most users do not need, so WorkManager handles the 15-minute-and-longer baseline and a separate control worker covers command latency when no service runs (15 minutes; 30 on the `low` profile).
+- **Foreground service only when the schedule needs it.** Only lost mode or an explicit fixed interval under 15 minutes starts the foreground service. Instant fence alerts use Play Services `GeofencingClient` and hardware `SignificantMotion` + Wi-Fi edge triggers, while `WorkManager` handles 15-minute-and-longer cadences. Control polling runs every 12 hours when FCM push is active, or 30 minutes (`60` on `low`) without FCM; mobile session liveness piggybacks on `config.mobileSessionActive`.
 - **State is a snapshot.** `BeaconState` is rebuilt from preferences and the queue count; there is no long-lived in-memory state to drift after process death.
 
 ---
@@ -320,10 +321,7 @@ Key design choices:
   Hashing is intentionally expensive (~100–300 ms) and only happens on auth
   paths. A VPS has no per-request cold start; Vercel may start a new function
   instance after idle.
-- **Connections:** Neon's HTTP driver needs no local pool. The standard driver
-  uses `postgres.js` with `DATABASE_POOL_MAX` connections (10 by default), so a
-  VPS keeps a small, predictable pool and must stay below PostgreSQL's
-  `max_connections`.
+- **Connections & Auto-Tuning:** Neon's HTTP driver needs no local pool. When using PostgreSQL wire protocol (`postgres.js`), leaving `DATABASE_POOL_MAX` unset lets `src/lib/runtime-profile.ts` compute a conservative cap (`3`/`5`/`8`/`10` connections) from container cgroup or host RAM and CPU cores (`deploy/auto-tune.sh` mirrors this for Docker memory and Node heap limits).
 - **Cron:** on a VPS, `beacon-maintenance.timer` calls the route every 10
   minutes. On Vercel Hobby, the built-in cron runs once per day and an external
   scheduler should call it every 5–15 minutes. The route is idempotent;

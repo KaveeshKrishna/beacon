@@ -2,7 +2,7 @@
 
 This document describes what Beacon protects, who it protects against, and where the limits are. It is written for self-hosters and contributors, not as a marketing page. If a control is not implemented, it is listed under residual risk rather than implied.
 
-**Last reviewed:** November 2026, for `v0.1.9`.
+**Last reviewed:** December 2026, for `v0.2.0`.
 
 ---
 
@@ -97,8 +97,8 @@ Has an unlocked phone with an approved account link, reinstalls the app to claim
     │                     │
     │ approval            ├──▶ [Relay / Resend]
     └──── beacon:// ──────┤
-                          ├──▶ [FCM] (server-side only; no client registration yet)
-                          └──▶ [OpenFreeMap tiles] (browser only)
+                          ├──▶ [FCM] (optional; command-only wake payload when enabled)
+                          └──▶ [OpenFreeMap tiles] (browser & Find My / geofence maps)
 
 [Android app] ──TLS──▶ [Next.js / VPS or Vercel]
        │
@@ -111,7 +111,7 @@ Has an unlocked phone with an approved account link, reinstalls the app to claim
 - The browser receives the opaque install hash so it can highlight the matching device, but never device tokens, password hashes, TOTP secrets, mobile refresh tokens, or the PKCE verifier. It only returns a short-lived, single-use link or reconnect code through the custom scheme.
 - The phone's device token and mobile token are separate capabilities. A mobile token cannot issue commands; a device token cannot read sibling devices or reset MFA.
 - OpenFreeMap sees tile requests from the browser (IP, approximate area). It does not receive Beacon account data. A self-hoster can swap the style URL.
-- Relay/Resend receive recipient addresses and email bodies. FCM receives a device token and a command notification when a client has registered one; the current Android app does not.
+- Relay/Resend receive recipient addresses and email bodies. When Firebase Spark push is enabled, FCM receives the encrypted device token registration on Google's side and sends only a command-id wake signal (`{ type: "command", commandId, commandType }`) with zero coordinates or owner messages. If a Cloudflare Worker edge failover (`deploy/cloudflare-worker/`) is enabled, Cloudflare holds `DATABASE_URL` + `AUTH_SECRET` for device ingest verification while `ENCRYPTION_KEY` stays strictly on the home VPS.
 
 ---
 
@@ -198,7 +198,7 @@ Has an unlocked phone with an approved account link, reinstalls the app to claim
 
 ## 5. Residual risks
 
-These are known and accepted for `v0.1.9`:
+These are known and accepted for `v0.2.0`:
 
 1. **No certificate pinning.** Self-hosting and certificate rotation make pinning a poor default. A compromised system CA, or a rooted device with a modified trust store, can intercept traffic. User-installed CAs are not trusted.
 2. **No hardware-backed attestation.** The server cannot prove the app binary is unmodified. Rooted clients can forge locations.
@@ -220,7 +220,7 @@ These are known and accepted for `v0.1.9`:
 18. **Compass direction is approximate.** The arrow mixes two location fixes with a magnetometer heading. Metal, magnets, vehicle dashboards, and indoor spaces distort the compass; the distance is straight-line, not a route.
 19. **Reinstall recovery depends on a stable install fingerprint.** `ANDROID_ID` changes after a factory reset (and can differ on some OEM builds), and a different signing key changes the hash. In those cases the browser can still confirm a legacy or unbound row, but a row already bound to another hash is protected and must be replaced. A reinstall also resets the seven-day recovery trust clock because the mobile session is new.
 20. **Reconnect uses a custom scheme.** Another app can register `beacon://reconnected` and receive the code. PKCE, the install-hash check, and the app-side `state` comparison prevent exchange, but the legitimate app may miss the callback. Reconnect codes expire after 10 minutes and pending app state after 15 minutes.
-21. **Fence alerts are faster, not instant.** The opt-out watcher needs a visible foreground service and a usable fix. Doze, OEM task killers, indoor GPS, and the upload itself can each add time. With the watcher off or refused, detection returns to the check-in interval.
+21. **Fence alerts are faster, not instant.** Instant fence alerts use Play Services `GeofencingClient`, hardware `SignificantMotion`, and Wi-Fi edge triggers plus a 25-second verification fix rather than a 24/7 foreground service. Doze, OEM task killers, indoor GPS drift, and the confirmation gap (`20 s`) can each add latency before an email fires.
 22. **Revocation waits for the next request.** A revoked browser or mobile session keeps whatever it has already loaded until it reaches the server. The dashboard heartbeat narrows this to about 30 seconds only while a tab is open; a closed tab is rejected on its next request.
 23. **The update manifest is unauthenticated.** Anyone who controls the paired server or its upstream manifest can suppress updates or advertise a different release. The app will only accept a higher version with the same package name and signing certificate, so a server compromise cannot install a differently signed app, but it can withhold a security update. Keep the signing key offline and publish checksums independently.
 

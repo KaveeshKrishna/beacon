@@ -2,7 +2,7 @@
 
 This roadmap is ordered by risk and user value, not by novelty. Dates are deliberately omitted; a self-hosted security project should not ship a feature to hit a calendar.
 
-`v0.1.9` is a complete, self-hostable vertical slice. It carries the 0.1.7 feature set — independent fence intervals, opt-out instant fence alerts, server-enforced lost mode, per-device app-access revocation, and the command poll — and fixes the in-app update installer. It also makes geofence evaluation noise-aware on both the server and the phone, keeps stationary check-ins on cadence, and stops a rejected upload batch from blocking newer history. The next releases focus on proving it, closing platform gaps, and only then broadening the client surface.
+`v0.2.0` builds on the initial `0.1.9` slice with automated GitHub Actions signed APK releases, optional Firebase Spark FCM wake-ups, battery-frugal Play Services / hardware-motion geofencing, 3D tilt-compensated Find My compass with a dual-pin MapLibre map, `SITE_MODE=private` single-owner hosting, auto-tuned Docker VPS limits, and Cloudflare Worker Neon failover. The remaining work focuses on live physical-device trials, CI database integration tests, and operational maturity.
 
 ---
 
@@ -38,24 +38,17 @@ This roadmap is ordered by risk and user value, not by novelty. Dates are delibe
 
 ### 3. Expand Android tests
 
-The current JVM suite covers updater version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine, check-in interval arithmetic, and PKCE verification.
+The JVM suite covers updater version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine (baseline, 1.15σ deadband, 350 m accuracy gate, 20-second confirmation gap, TTL expiry, ordering, idempotence), 3D compass projection without gimbal lock, check-in interval arithmetic, and PKCE verification, and runs automatically in CI (`ci.yml` and `release-android.yml`).
 
 - Add JVM tests for server URL validation, point serialization, queue pruning, and command mapping.
 - Add Compose UI tests for pairing validation, the permission checklist, lost mode, and photo request.
 - Add a smoke test that installs the debug APK in an emulator and opens the main activity.
-- Run the JVM suite in CI.
 
-**Exit:** `./gradlew :app:testDebugUnitTest` covers those paths and runs in CI; the suite is no longer limited to the existing test classes.
+**Exit:** `./gradlew :app:testDebugUnitTest` covers UI and instrumented flows alongside the existing core JVM tests.
 
-### 4. Firebase Cloud Messaging
+### 4. Firebase Cloud Messaging *(shipped in v0.2.0)*
 
-- Add Firebase Messaging to the app.
-- Register the token on pairing, refresh, and heartbeat.
-- Handle a high-priority `command` data message by triggering a sync.
-- Keep polling as the fallback; never require push for correctness.
-- Do not send location or message bodies in the push payload.
-
-**Exit:** a command reaches a foreground or backgrounded device within seconds when push is configured, and still arrives within the polling window when it is not.
+Implemented in `FcmBridge` and `BeaconMessagingService` (guarded cleanly when `google-services.json` or Play Services are omitted). Commands wake devices in under 2 seconds with fallback polling intact for de-Googled devices; see [FIREBASE_SETUP.md](FIREBASE_SETUP.md).
 
 ### 5. Photo retry and failure states
 

@@ -1,11 +1,11 @@
 [Unit]
 Description=Beacon retention and offline-alert maintenance
 Documentation=https://github.com/KaveeshKrishna/beacon/blob/main/docs/VPS.md
-After=network-online.target beacon.service
-Wants=beacon.service
+After=network-online.target
 
 [Service]
 Type=oneshot
-User=beacon
-Group=beacon
+# Override these paths if you deploy in Docker outside /opt/beacon or on port 8089.
+# Environment=BEACON_ENV_FILE=/srv/apps/beacon/.env
+# Environment=BEACON_INTERNAL_URL=http://127.0.0.1:8089
 ExecStart=/usr/local/bin/beacon-maintenance

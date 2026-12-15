@@ -3,8 +3,7 @@
 Beacon is a Next.js 15 + PostgreSQL web app and a native Kotlin Android client.
 The web app is stateless and supports two deployment layouts:
 
-- **VPS (primary self-hosting path):** Node.js 22, PostgreSQL, Caddy, systemd.
-  Read [docs/VPS.md](docs/VPS.md) before changing deployment behavior.
+- **VPS (primary self-hosting path):** Docker Compose (`node:22-alpine` standalone) or Node.js 22 + systemd, Caddy / Cloudflare Tunnel, optional Neon DB + Cloudflare Worker failover. Read [docs/VPS.md](docs/VPS.md) before changing deployment behavior.
 - **Managed:** Vercel + Neon. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## First commands
@@ -28,12 +27,18 @@ cd android
 
 - `npm run db:migrate` is the only production migration command. Never run
   `db:push` against a database with real data.
-- A VPS sets `DATABASE_DRIVER=postgres`. A `*.neon.tech` URL selects the Neon
-  HTTP driver; everything else uses `postgres.js`.
+- A VPS sets `DATABASE_DRIVER=postgres` for local Postgres, or uses a
+  `*.neon.tech` URL directly (selects the Neon HTTP driver automatically).
+- `DATABASE_POOL_MAX` is optional; leave unset on a VPS so
+  `src/lib/runtime-profile.ts` scales connections cleanly from RAM and CPUs.
 - `NEXT_PUBLIC_*` values are inlined at build time. Rebuild after changing one.
-- On a VPS, Node must bind to `127.0.0.1:3000`; Caddy is the only public path.
-  Keep `TRUSTED_PROXY=forwarded` only while Caddy overwrites the forwarding
-  headers.
+- On a VPS, bind Beacon to loopback (`127.0.0.1:8089` in `compose.yml` or
+  `127.0.0.1:3000` bare-metal); keep Caddy in front (`TRUSTED_PROXY=forwarded`
+  or `cloudflare` behind Cloudflare Tunnel).
+- `SITE_MODE=private` keeps landing page components in source while rendering
+  Sign In directly at `/` for personal/family deployments.
+- Production VPS configuration lives in `.env` (`.env.production` remains
+  supported for older installs).
 - The maintenance route (`/api/cron/maintenance`) needs `CRON_SECRET`. The VPS
   timer runs every 10 minutes; Vercel Hobby needs an external scheduler.
 - Preserve `ENCRYPTION_KEY` and `AUTH_SECRET` when migrating an existing
@@ -50,8 +55,8 @@ cd android
 - `src/db` — Drizzle schema and the dual Neon/PostgreSQL client
 - `src/lib` — auth, data queries, email, device commands, crypto
 - `drizzle/` — SQL migrations; `drizzle.config.ts` loads `.env.local`, then
-  `.env.production`, then `.env`
-- `deploy/` — systemd units, Caddyfile, maintenance/backup scripts, env template
+  `.env`, then `.env.production`
+- `deploy/` — Docker/systemd templates, `auto-tune.sh`, Caddyfile, Cloudflare Worker Neon failover (`cloudflare-worker/`), maintenance/backup scripts, env template
 - `android/` — Kotlin + Jetpack Compose client
 - `test/` — Vitest unit tests
 

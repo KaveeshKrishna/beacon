@@ -78,6 +78,7 @@ class AppPreferences(context: Context) {
             remove(KEY_MOBILE_SESSION)
             remove(KEY_PENDING_ACCOUNT_LINK)
             remove(KEY_PENDING_RECONNECT)
+            putBoolean(KEY_FCM_SYNCED, false)
         }
     }
 
@@ -89,7 +90,10 @@ class AppPreferences(context: Context) {
         get() = pairing() != null
 
     fun markAuthRevoked() {
-        prefs.edit { putBoolean(KEY_AUTH_REVOKED, true) }
+        prefs.edit {
+            putBoolean(KEY_AUTH_REVOKED, true)
+            putBoolean(KEY_FCM_SYNCED, false)
+        }
     }
 
     val authRevoked: Boolean
@@ -600,6 +604,48 @@ class AppPreferences(context: Context) {
             }
         }
 
+    var ownerCallbackNumber: String?
+        get() {
+            val sealed = prefs.getString(KEY_OWNER_CALLBACK, null) ?: return null
+            return KeystoreCrypto.decryptString(sealed)?.take(24)
+        }
+        set(value) {
+            prefs.edit {
+                val cleaned = value?.trim()?.take(24)
+                if (cleaned.isNullOrBlank()) {
+                    remove(KEY_OWNER_CALLBACK)
+                } else {
+                    putString(KEY_OWNER_CALLBACK, KeystoreCrypto.encryptString(cleaned))
+                }
+            }
+        }
+
+    var fcmToken: String?
+        get() {
+            val sealed = prefs.getString(KEY_FCM_TOKEN, null) ?: return null
+            return KeystoreCrypto.decryptString(sealed)?.take(512)
+        }
+        set(value) {
+            val cleaned = value?.trim()?.take(512)?.takeIf { it.isNotEmpty() }
+            if (cleaned == fcmToken) return
+            prefs.edit {
+                if (cleaned == null) {
+                    remove(KEY_FCM_TOKEN)
+                } else {
+                    putString(KEY_FCM_TOKEN, KeystoreCrypto.encryptString(cleaned))
+                }
+                putBoolean(KEY_FCM_SYNCED, false)
+            }
+        }
+
+    var fcmTokenSynced: Boolean
+        get() = prefs.getBoolean(KEY_FCM_SYNCED, false) && fcmToken != null
+        set(value) = prefs.edit { putBoolean(KEY_FCM_SYNCED, value) }
+
+    var lastMotionTriggerAt: Long
+        get() = prefs.getLong(KEY_LAST_MOTION_TRIGGER, 0L)
+        set(value) = prefs.edit { putLong(KEY_LAST_MOTION_TRIGGER, value) }
+
     var pendingPhoto: PendingPhoto?
         get() {
             val id = prefs.getString(KEY_PHOTO_COMMAND, null) ?: return null
@@ -666,6 +712,10 @@ class AppPreferences(context: Context) {
         const val KEY_OFFLINE_MINUTES = "offline_alert_minutes"
         const val KEY_FALLBACK_SMS = "fallback_sms_sealed"
         const val KEY_OWNER_MESSAGE = "owner_message_sealed"
+        const val KEY_OWNER_CALLBACK = "owner_callback_sealed"
+        const val KEY_FCM_TOKEN = "fcm_token_sealed"
+        const val KEY_FCM_SYNCED = "fcm_token_synced"
+        const val KEY_LAST_MOTION_TRIGGER = "last_motion_trigger_at"
         const val KEY_PHOTO_COMMAND = "pending_photo_command"
         const val KEY_PHOTO_EXPIRES = "pending_photo_expires"
         const val KEY_SEQUENCE = "sequence"

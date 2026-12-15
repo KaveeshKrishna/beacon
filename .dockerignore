@@ -1,0 +1,11 @@
+node_modules
+.next
+android
+coverage
+.git
+.env
+.env.*
+!.env.example
+*.log
+deploy/cloudflare-worker/node_modules
+deploy/cloudflare-worker/.wrangler

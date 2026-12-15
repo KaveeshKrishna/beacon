@@ -34,7 +34,7 @@ class CommandHandler(
             "LOCATE_NOW" -> locateNow()
             "SYNC_NOW" -> ack("completed", "Sync requested. Queued points will upload now.", needsFlush = true)
             "RING" -> ring()
-            "LOST_MODE_ON" -> enableLostMode()
+            "LOST_MODE_ON" -> enableLostMode(command)
             "LOST_MODE_OFF" -> disableLostMode()
             "LOCK_DEVICE" -> lockDevice()
             "MESSAGE" -> showMessage(command)
@@ -62,8 +62,16 @@ class CommandHandler(
         return ack("completed", "Alarm started. It can be silenced on the device.")
     }
 
-    private fun enableLostMode(): Outcome {
+    private fun enableLostMode(command: DeviceCommand): Outcome {
         prefs.lostMode = true
+        val message = command.payload.optString("message").trim().take(200)
+        if (message.isNotBlank()) {
+            prefs.lastOwnerMessage = message
+        }
+        val callback = command.payload.optString("contactNumber").trim().take(24)
+        if (callback.isNotBlank()) {
+            prefs.ownerCallbackNumber = callback
+        }
         NotificationHelper.showAlarm(context)
         AlarmPlayer.start(context, 60_000L)
         val serviceStarted = try {
@@ -84,9 +92,11 @@ class CommandHandler(
 
     private fun disableLostMode(): Outcome {
         prefs.lostMode = false
+        prefs.ownerCallbackNumber = null
         AlarmPlayer.stop()
         NotificationHelper.cancelAlarm(context)
         TrackingService.stop(context)
+        dev.beacon.app.location.TrackingScheduler.scheduleFromPreferences(context, prefs)
         return ack("completed", "Lost mode disabled.")
     }
 

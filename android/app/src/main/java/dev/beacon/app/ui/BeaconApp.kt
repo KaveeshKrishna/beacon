@@ -1,5 +1,7 @@
 package dev.beacon.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Schedule
@@ -67,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1057,7 +1061,7 @@ internal fun HomeScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    "Checks the cached fence about every two minutes and uploads at once when the phone crosses it. Keeps a foreground notification visible.",
+                                    "Uses low-power OS geofencing and motion triggers to verify fence crossings promptly without a 24/7 foreground notification.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 2.dp),
@@ -1159,6 +1163,11 @@ internal fun HomeScreen(
                     modifier = Modifier.padding(horizontal = 15.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                 )
+                InfoRow("Push wakeups", if (state.fcmActive) "Active (FCM)" else "Fallback poll")
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1172,9 +1181,9 @@ internal fun HomeScreen(
                         )
                         Text(
                             if (state.deviceAdmin) {
-                                "Locks the screen when the SIM tray is opened. A thief can still avoid it by not touching the SIM."
+                                "Locks the screen when the SIM tray opens. Prefer an eSIM on primary devices so thieves cannot remove the cellular radio."
                             } else {
-                                "Needs device admin. Android allows the lock, not a remote wipe."
+                                "Needs device admin. Android allows locking the screen (not a remote wipe); prefer an eSIM where supported."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1680,6 +1689,22 @@ private fun LostScreen(
             }
         }
 
+        val callback = state.ownerCallbackNumber
+        if (!callback.isNullOrBlank()) {
+            val lostContext = LocalContext.current
+            Spacer(Modifier.height(16.dp))
+            BeaconButton(
+                text = "Call owner ($callback)",
+                onClick = {
+                    val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$callback"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { lostContext.startActivity(dial) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Rounded.Phone,
+            )
+        }
+
         Spacer(Modifier.height(30.dp))
         BeaconOutlinedButton(
             text = "Silence alarm",
@@ -1771,6 +1796,8 @@ private fun LostStatusScreen(
                 InfoRow("Profile", profileLabel(state.trackingProfile))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
                 InfoRow("Server", maskedHost(state.serverUrl))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                InfoRow("Push wakeups", if (state.fcmActive) "Active (FCM)" else "Fallback poll")
             }
         }
         Spacer(Modifier.height(20.dp))

@@ -87,13 +87,16 @@ function trailData(points: MapPoint[]): GeoJSON.FeatureCollection<GeoJSON.LineSt
   };
 }
 
-function accuracyData(points: MapPoint[]): GeoJSON.FeatureCollection<GeoJSON.Polygon> {
-  const latest = points[points.length - 1];
-  if (!latest) return { type: "FeatureCollection", features: [] };
+function accuracyData(
+  points: MapPoint[],
+  selectedPoint: MapPoint | null,
+): GeoJSON.FeatureCollection<GeoJSON.Polygon> {
+  const active = selectedPoint ?? points[points.length - 1];
+  if (!active) return { type: "FeatureCollection", features: [] };
   return {
     type: "FeatureCollection",
     features: [
-      circlePolygon(latest.latitude, latest.longitude, Math.max(6, latest.accuracyM)),
+      circlePolygon(active.latitude, active.longitude, Math.max(6, active.accuracyM)),
     ],
   };
 }
@@ -195,12 +198,14 @@ export default function MapCanvas({
   points,
   fences,
   focus,
+  selectedPoint = null,
   fitToken,
   interactive,
 }: {
   points: MapPoint[];
   fences: MapFence[];
   focus?: { latitude: number; longitude: number } | null;
+  selectedPoint?: MapPoint | null;
   fitToken: number;
   interactive: boolean;
 }) {
@@ -303,7 +308,7 @@ export default function MapCanvas({
     if (!map || !ready) return;
 
     addLayers(map);
-    setSourceData(map, "beacon-accuracy", accuracyData(points));
+    setSourceData(map, "beacon-accuracy", accuracyData(points, selectedPoint));
     setSourceData(map, "beacon-trail", trailData(points));
     setSourceData(map, "beacon-fences", fenceData(fences));
 
@@ -320,6 +325,26 @@ export default function MapCanvas({
         .setLngLat([latest.longitude, latest.latitude])
         .addTo(map);
       markersRef.current.push(marker);
+    }
+
+    if (
+      selectedPoint &&
+      latest &&
+      (selectedPoint.latitude !== latest.latitude ||
+        selectedPoint.longitude !== latest.longitude ||
+        selectedPoint.recordedAt !== latest.recordedAt)
+    ) {
+      const element = document.createElement("div");
+      element.className = "beacon-marker beacon-marker--history";
+      element.innerHTML = '<span class="beacon-marker__history-dot"></span>';
+      const marker = new maplibregl.Marker({ element, anchor: "center" })
+        .setLngLat([selectedPoint.longitude, selectedPoint.latitude])
+        .addTo(map);
+      markersRef.current.push(marker);
+      map.easeTo({
+        center: [selectedPoint.longitude, selectedPoint.latitude],
+        duration: 280,
+      });
     }
 
     if (points.length > 0) {
@@ -351,7 +376,7 @@ export default function MapCanvas({
         duration: 500,
       });
     }
-  }, [points, fences, ready, fitToken, styleEpoch, focus]);
+  }, [points, fences, ready, fitToken, styleEpoch, focus, selectedPoint]);
 
   return (
     <div className="relative h-full w-full">

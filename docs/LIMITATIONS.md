@@ -2,7 +2,7 @@
 
 Beacon is honest about what a phone app can and cannot do. This page is the list of things that will not work, may work slowly, or require a decision before you rely on Beacon for a real emergency.
 
-**Read this before deploying.** `v0.1.9` has not had an independent security audit or a physical-device field trial.
+**Read this before deploying.** `v0.2.0` has not had an independent security audit.
 
 ---
 
@@ -39,13 +39,13 @@ Android does not promise exact background schedules.
 - The lost-mode foreground service must show a notification. On Android 13+, denying notification permission hides it from the notification drawer, though Android still lists the running app under **Active apps**. On Android 14+, the owner can dismiss even an ongoing foreground-service notification; that does not stop the service, and Beacon does not fight the dismissal with a re-post loop. The notification returns on the next service start or tracking update.
 - The app does not request exact alarms or hold an indefinite wake lock.
 
-**Practical impact:** outside lost mode, the control worker is the usual ceiling for command latency (15 minutes; 30 minutes on the `low` profile), but Doze and aggressive OEMs can delay it. The in-app check-in card shows the tracking cadence, not the control poll. Lost mode polls every two minutes while its service runs, and the instant-fence watcher polls every five minutes.
+**Practical impact:** with **Firebase Spark FCM** configured (`docs/FIREBASE_SETUP.md`) and Play Services present, dashboard commands reach an idle phone in seconds. Without FCM (or on de-Googled builds), `BeaconControlWorker` polls every 30 minutes (`60` minutes on the `low` profile), subject to Doze and OEM task killers; Lost Mode polls every two minutes while its foreground service runs.
 
-GPS is receive-only. It cannot carry commands or uploads, and no app-only Android design can deliver live tracking after the SIM is removed unless Wi-Fi, a hotspot, a replacement SIM, or another data path is available. Beacon does not pretend otherwise: it queues fixes in encrypted storage and flushes them when connectivity returns.
+GPS is receive-only. It cannot carry commands or uploads, and no app-only Android design can deliver live tracking after a physical SIM is removed unless Wi-Fi, a hotspot, an active eSIM, or another data path is available. Beacon queues fixes in encrypted storage, flushes them when connectivity returns, triggers urgent last-gasp syncs on low battery/shutdown, and recommends using an eSIM where your carrier supports it.
 
-### No push on Android yet
+### Push on Android (optional Firebase Spark)
 
-The server can send a Firebase Cloud Messaging data message when a command is created, and it accepts an encrypted FCM token during heartbeat. The Android app in `v0.1.9` does **not** register for FCM or handle the message. Commands therefore rely on periodic sync and the lost-mode poll. Adding Firebase Messaging is planned in [ROADMAP.md](ROADMAP.md), behind the more urgent testing and field-validation work.
+In `v0.2.0+`, Beacon registers an encrypted FCM token when `google-services.json` is bundled at build time and Play Services are present on the handset. Public or self-built APKs without `google-services.json` (and devices without Play Services) continue to work seamlessly via polling.
 
 ---
 
@@ -79,11 +79,11 @@ The server can send a Firebase Cloud Messaging data message when a command is cr
 - `Retry-After` from a provider is not honored; there is one fixed 300 ms retry per provider.
 - Offline alerts are evaluated by the maintenance route. On Vercel Hobby that is once a day unless an external scheduler calls it more often; a VPS runs it every 10 minutes while the supplied timer is enabled.
 - Alert state has cooldowns: offline 24 h, low battery 12 h, SIM change 6 h. A resolved-then-recurring condition may wait for the cooldown.
-- Geofence evaluation is server-side and runs only when a location arrives. A device that stops reporting cannot trigger an exit event. The default **Instant fence alerts** watcher compares a fix about every two minutes with cached geometry and uploads immediately after a confirmed crossing, but Android can delay the service, an indoor fix may not move, and the server still needs the upload. With the watcher off or refused, a crossing is seen at the next check-in. The maintenance cron retries a failed geofence email, but only for 24 hours and only while the cron runs.
-- **Geofence alerts are deliberately debounced.** A fix that is too inaccurate for the fence is ignored, a shallow edge reading only arms a candidate, and the candidate must repeat on the next fix before an event. A 250 m fence with 80 m fixes has roughly a 60 m inside threshold and a 70 m outside threshold; edge jitter inside that band produces no event. The trade-off is latency: an edge crossing can wait for a second fix (about two minutes in watcher mode), while a deep move confirms immediately. Very small fences (50 m) cannot resolve fixes worse than 40 m and will ignore them.
+- Geofence evaluation is server-side and runs only when a location arrives. A device that stops reporting cannot trigger an exit event. Instant fence alerts (`v0.2.0+`) use OS `GeofencingClient` and hardware `SignificantMotion` + Wi-Fi triggers (scheduling a 25-second verification worker for `PENDING` candidates) rather than a 24/7 foreground service. Android can delay background workers indoors; the maintenance cron retries failed geofence emails for up to 24 hours.
+- **Geofence alerts are deliberately debounced.** Fixes worse than `min(350, max(40, radius * 0.45))` m are ignored, a `1.15σ` hysteresis band rejects edge drift, and **every** transition (even a large jump) must repeat on a second fix separated by at least `20` seconds (and before `150` minutes) before generating an alert. Very small fences (`50 m`) cannot resolve fixes worse than `40 m`.
 - Editing a fence's centre or radius clears its confirmed state and watermark. The next accepted fix establishes a baseline without an alert, so the first event after a geometry change is delayed by one fix.
 - The map-based fence editor needs network access for OpenFreeMap tiles. Without tiles the map is blank, though the radius slider and presets still work. The app allows 50 m–5 km; the server accepts any radius in its own validation range.
-- The inside- and outside-fence check-in values are device-local preferences, not account settings. They are not synced to the dashboard and must be set again after an app data wipe. They apply only in Automatic mode and only when at least one fence exists. A one- or two-minute override keeps the foreground service running and costs battery accordingly.
+- The inside- and outside-fence check-in values are device-local preferences, not account settings. They are not synced to the dashboard and must be set again after an app data wipe. They apply only in Automatic mode and only when at least one fence exists. Setting a fixed interval below 15 minutes keeps a foreground service running and costs battery accordingly.
 
 ---
 

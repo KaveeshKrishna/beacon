@@ -17,7 +17,13 @@ type LoginResponse = {
   redirect?: string;
 };
 
-export function LoginForm() {
+export function LoginForm({
+  allowSignups = true,
+  privateMode = false,
+}: {
+  allowSignups?: boolean;
+  privateMode?: boolean;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
@@ -61,11 +67,12 @@ export function LoginForm() {
 
   return (
     <div>
-      <p className="eyebrow">Welcome back</p>
+      <p className="eyebrow">{privateMode ? "Private console" : "Welcome back"}</p>
       <h1 className="display mt-3 text-[34px]">Sign in to Beacon</h1>
       <p className="mt-2 text-[13px] leading-5 text-muted">
-        Use the email address on your account. Sessions are device-specific and
-        can be revoked from Security.
+        {privateMode
+          ? "Enter your account credentials to open your device dashboard."
+          : "Use the email address on your account. Sessions are device-specific and can be revoked from Security."}
       </p>
 
       {searchParams.get("reason") === "session-ended" ? (
@@ -123,15 +130,17 @@ export function LoginForm() {
         </Button>
       </form>
 
-      <p className="mt-6 text-center text-[12.5px] text-muted">
-        No account?{" "}
-        <Link
-          className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
-          href="/signup"
-        >
-          Create one
-        </Link>
-      </p>
+      {allowSignups ? (
+        <p className="mt-6 text-center text-[12.5px] text-muted">
+          No account?{" "}
+          <Link
+            className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
+            href="/signup"
+          >
+            Create one
+          </Link>
+        </p>
+      ) : null}
     </div>
   );
 }

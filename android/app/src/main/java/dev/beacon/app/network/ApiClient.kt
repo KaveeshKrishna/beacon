@@ -249,9 +249,19 @@ class ApiClient {
         serverUrl: String,
         token: String,
         points: List<JSONObject>,
-    ): ApiResult<SyncResponse> = withContext(Dispatchers.IO) {        val array = JSONArray()
+        simState: String? = null,
+        appVersion: String? = null,
+        androidVersion: String? = null,
+        fcmToken: String? = null,
+    ): ApiResult<SyncResponse> = withContext(Dispatchers.IO) {
+        val array = JSONArray()
         points.forEach(array::put)
-        val body = JSONObject().put("points", array)
+        val body = JSONObject().put("points", array).apply {
+            simState?.let { put("simState", it) }
+            appVersion?.let { put("appVersion", it) }
+            androidVersion?.let { put("androidVersion", it) }
+            fcmToken?.let { put("fcmToken", it) }
+        }
         when (val result = request("POST", serverUrl, "/api/device/locations", token, body)) {
             is RawResult.Failure -> result.toApiFailure()
             is RawResult.Success -> parse(result.body) { data ->
@@ -275,6 +285,7 @@ class ApiClient {
         simState: String?,
         appVersion: String,
         androidVersion: String,
+        fcmToken: String? = null,
     ): ApiResult<HeartbeatResponse> = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             batteryLevel?.let { put("batteryLevel", it) }
@@ -283,6 +294,7 @@ class ApiClient {
             simState?.let { put("simState", it) }
             put("appVersion", appVersion)
             put("androidVersion", androidVersion)
+            fcmToken?.let { put("fcmToken", it) }
         }
         when (val result = request("POST", serverUrl, "/api/device/heartbeat", token, body)) {
             is RawResult.Failure -> result.toApiFailure()
@@ -619,7 +631,8 @@ class ApiClient {
 
     private fun JSONObject.toConfig(): DeviceConfig {
         val profile = optString("trackingProfile", "balanced")
-        val sms = if (isNull("fallbackSmsNumber")) {
+        val fallbackProvided = has("fallbackSmsNumber")
+        val sms = if (!fallbackProvided || isNull("fallbackSmsNumber")) {
             null
         } else {
             optString("fallbackSmsNumber").takeIf { it.isNotBlank() }
@@ -633,6 +646,8 @@ class ApiClient {
             offlineAlertMinutes = optInt("offlineAlertMinutes", 45).coerceIn(10, 10_080),
             fallbackSmsNumber = sms?.takeIf { it.matches(Regex("^\\+[1-9]\\d{6,14}$")) },
             geofences = optJSONArray("geofences").toGeofences(),
+            mobileSessionActive = optBoolean("mobileSessionActive", true),
+            fallbackSmsProvided = fallbackProvided,
         )
     }
 

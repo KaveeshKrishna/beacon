@@ -2,8 +2,11 @@ package dev.beacon.app
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -40,6 +43,8 @@ class BeaconApplication : Application() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val lastNetworkFlush = AtomicLong(0L)
+    private val lastWifiCheck = AtomicLong(0L)
+    private var lastWifiState: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -67,7 +72,23 @@ class BeaconApplication : Application() {
             }
         }
         watchConnectivity()
+        registerPowerReceiver()
         container.refresh()
+    }
+
+    private fun registerPowerReceiver() {
+        val filter = IntentFilter(Intent.ACTION_BATTERY_LOW)
+        val receiver = dev.beacon.app.work.PowerStateReceiver()
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        } catch (_: Exception) {
+            // Manifest receiver covers ACTION_SHUTDOWN even if dynamic register fails.
+        }
     }
 
     /**
@@ -92,6 +113,18 @@ class BeaconApplication : Application() {
                 if (!lastNetworkFlush.compareAndSet(previous, now)) return
                 TrackingScheduler.syncSoon(this@BeaconApplication)
             }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) {
+                val isWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                handleWifiTransition(isWifi)
+            }
+
+            override fun onLost(network: Network) {
+                handleWifiTransition(false)
+            }
         }
         try {
             manager.registerDefaultNetworkCallback(callback)
@@ -101,8 +134,30 @@ class BeaconApplication : Application() {
         }
     }
 
+    private fun handleWifiTransition(isWifi: Boolean) {
+        val previous = lastWifiState
+        lastWifiState = isWifi
+        if (previous == null || previous == isWifi) return
+
+        val prefs = container.prefs
+        if (prefs.pairing() == null ||
+            prefs.authRevoked ||
+            prefs.lostMode ||
+            !prefs.instantFenceAlerts ||
+            prefs.geofences.isEmpty()
+        ) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        val lastCheck = lastWifiCheck.get()
+        if (now - lastCheck < WIFI_EDGE_GUARD_MS) return
+        if (!lastWifiCheck.compareAndSet(lastCheck, now)) return
+        TrackingScheduler.verifyFenceSoon(this@BeaconApplication, delaySeconds = 12L)
+    }
+
     private companion object {
         const val NETWORK_FLUSH_GAP_MS = 15_000L
+        const val WIFI_EDGE_GUARD_MS = 60_000L
     }
 }
 
@@ -167,6 +222,8 @@ class AppContainer(context: Context) {
             fallbackSmsMasked = sms?.let(::maskNumber),
             pendingPhoto = prefs.pendingPhoto,
             ownerMessage = prefs.lastOwnerMessage,
+            ownerCallbackNumber = prefs.ownerCallbackNumber,
+            fcmActive = prefs.fcmTokenSynced,
             fineLocation = granted(appContext, Manifest.permission.ACCESS_FINE_LOCATION),
             coarseLocation = granted(appContext, Manifest.permission.ACCESS_COARSE_LOCATION),
             backgroundLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

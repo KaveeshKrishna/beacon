@@ -24,7 +24,7 @@ import { COMMAND_CONFIRMATIONS, type CommandConfirmation } from "@/components/ap
 import { Button, buttonClasses } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Textarea } from "@/components/ui/field";
+import { Field, Input, Textarea } from "@/components/ui/field";
 import type { CommandType, LocationRange } from "@/lib/constants";
 import { cn } from "@/lib/cn";
 import type {
@@ -68,13 +68,28 @@ export function DeviceOverview({
   timezone: string;
   sending: CommandType | null;
   onRangeChange: (range: LocationRange) => void;
-  onSendCommand: (type: CommandType, message?: string) => Promise<void>;
+  onSendCommand: (
+    type: CommandType,
+    extra?: { message?: string; contactNumber?: string },
+  ) => Promise<void>;
 }) {
   const latest = points[points.length - 1] ?? null;
   const [fitToken, setFitToken] = useState(0);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingAction | null>(null);
+  const [lostMessage, setLostMessage] = useState("");
+  const [lostContact, setLostContact] = useState("");
   const [messageOpen, setMessageOpen] = useState(false);
   const [message, setMessage] = useState("");
+
+  const clampedIndex =
+    historyIndex !== null && points.length > 0
+      ? Math.min(Math.max(0, historyIndex), points.length - 1)
+      : null;
+  const inspected =
+    clampedIndex !== null ? (points[clampedIndex] ?? latest) : latest;
+  const inspectingHistory =
+    clampedIndex !== null && clampedIndex < points.length - 1;
 
   function request(type: CommandType) {
     const action = COMMAND_CONFIRMATIONS[type];
@@ -85,8 +100,21 @@ export function DeviceOverview({
   async function confirmAction() {
     if (!pending) return;
     const type = pending.type;
+    const extra =
+      type === "LOST_MODE_ON"
+        ? {
+            ...(lostMessage.trim() ? { message: lostMessage.trim() } : {}),
+            ...(lostContact.trim()
+              ? { contactNumber: lostContact.trim() }
+              : {}),
+          }
+        : undefined;
     setPending(null);
-    await onSendCommand(type);
+    if (type === "LOST_MODE_ON") {
+      setLostMessage("");
+      setLostContact("");
+    }
+    await onSendCommand(type, extra);
   }
 
   async function sendMessage() {
@@ -94,7 +122,7 @@ export function DeviceOverview({
     if (!trimmed) return;
     setMessageOpen(false);
     setMessage("");
-    await onSendCommand("MESSAGE", trimmed);
+    await onSendCommand("MESSAGE", { message: trimmed });
   }
 
   const batteryTone =
@@ -209,35 +237,84 @@ export function DeviceOverview({
                   recordedAt: point.recordedAt,
                   batteryLevel: point.batteryLevel,
                 }))}
+                selectedPoint={
+                  inspectingHistory && inspected
+                    ? {
+                        latitude: inspected.latitude,
+                        longitude: inspected.longitude,
+                        accuracyM: inspected.accuracyM,
+                        recordedAt: inspected.recordedAt,
+                        batteryLevel: inspected.batteryLevel,
+                      }
+                    : null
+                }
               />
             </div>
 
+            {points.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-3 border-t border-line bg-surface-2/40 px-4 py-2.5">
+                <label
+                  className="mono shrink-0 text-[9.5px] uppercase tracking-[0.1em] text-muted"
+                  htmlFor="trail-timeline-range"
+                >
+                  Trail scrub
+                </label>
+                <input
+                  aria-valuetext={
+                    inspected
+                      ? `${formatDateTime(inspected.recordedAt, timezone)} (${(clampedIndex ?? points.length - 1) + 1} of ${points.length})`
+                      : undefined
+                  }
+                  className="beacon-range min-w-[140px] flex-1"
+                  id="trail-timeline-range"
+                  max={points.length - 1}
+                  min={0}
+                  onChange={(event) => setHistoryIndex(Number(event.target.value))}
+                  step={1}
+                  type="range"
+                  value={clampedIndex ?? points.length - 1}
+                />
+                <span className="mono text-[10px] text-muted">
+                  {(clampedIndex ?? points.length - 1) + 1}/{points.length}
+                </span>
+                {inspectingHistory ? (
+                  <button
+                    className="mono rounded-[6px] border border-line bg-surface px-2 py-1 text-[10px] font-medium text-accent transition-colors hover:bg-surface-2"
+                    onClick={() => setHistoryIndex(null)}
+                    type="button"
+                  >
+                    Live
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-5">
               <MapStat
-                label="Last fix"
-                value={latest ? formatRelative(latest.recordedAt) : "None"}
+                label={inspectingHistory ? "Selected fix" : "Last fix"}
+                value={inspected ? formatRelative(inspected.recordedAt) : "None"}
               />
               <MapStat
                 label="Accuracy"
-                value={latest ? formatAccuracy(latest.accuracyM) : "—"}
+                value={inspected ? formatAccuracy(inspected.accuracyM) : "—"}
               />
               <MapStat
                 label="Speed"
-                value={latest ? formatSpeed(latest.speedMps) : "—"}
+                value={inspected ? formatSpeed(inspected.speedMps) : "—"}
               />
               <MapStat
                 label="Source"
-                value={latest ? providerLabel(latest.provider) : "—"}
+                value={inspected ? providerLabel(inspected.provider) : "—"}
               />
               <MapStat
                 label="Recorded"
-                value={latest ? formatDateTime(latest.recordedAt, timezone) : "—"}
+                value={inspected ? formatDateTime(inspected.recordedAt, timezone) : "—"}
                 wide
               />
             </div>
           </section>
 
-          {latest ? (
+          {inspected ? (
             <section className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <span className="flex size-7 items-center justify-center rounded-md border border-line bg-surface-2">
@@ -245,23 +322,25 @@ export function DeviceOverview({
                 </span>
                 <div>
                   <p className="mono text-[11px] text-ink">
-                    {formatCoordinates(latest.latitude, latest.longitude, 6)}
+                    {formatCoordinates(inspected.latitude, inspected.longitude, 6)}
                   </p>
                   <p className="mt-0.5 text-[10px] text-faint">
-                    {latest.isMocked
+                    {inspected.isMocked
                       ? "Flagged as a mocked location"
-                      : `Received ${formatRelative(latest.receivedAt)}`}
+                      : inspectingHistory
+                        ? `Historical fix · ${formatBattery(inspected.batteryLevel)} battery`
+                        : `Received ${formatRelative(inspected.receivedAt)}`}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <CopyButton
                   label="Copy coordinates"
-                  value={`${latest.latitude}, ${latest.longitude}`}
+                  value={`${inspected.latitude}, ${inspected.longitude}`}
                 />
                 <a
                   className={buttonClasses({ variant: "secondary", size: "sm" })}
-                  href={`https://www.google.com/maps?q=${latest.latitude},${latest.longitude}`}
+                  href={`https://www.google.com/maps?q=${inspected.latitude},${inspected.longitude}`}
                   rel="noreferrer"
                   target="_blank"
                 >
@@ -447,7 +526,14 @@ export function DeviceOverview({
         description={pending?.description}
         footer={
           <>
-            <Button onClick={() => setPending(null)} variant="ghost">
+            <Button
+              onClick={() => {
+                setPending(null);
+                setLostMessage("");
+                setLostContact("");
+              }}
+              variant="ghost"
+            >
               Cancel
             </Button>
             <Button
@@ -459,11 +545,49 @@ export function DeviceOverview({
           </>
         }
         onOpenChange={(open) => {
-          if (!open) setPending(null);
+          if (!open) {
+            setPending(null);
+            setLostMessage("");
+            setLostContact("");
+          }
         }}
         open={pending !== null}
         title={pending?.title ?? ""}
-      />
+      >
+        {pending?.type === "LOST_MODE_ON" ? (
+          <div className="space-y-3 pt-1">
+            <Field
+              hint="Shown on the phone's Lost Mode screen and notification."
+              htmlFor="lost-mode-message"
+              label="Recovery message (optional)"
+            >
+              <Textarea
+                id="lost-mode-message"
+                maxLength={200}
+                onChange={(event) => setLostMessage(event.target.value)}
+                placeholder="This phone is lost. Please call the number below."
+                value={lostMessage}
+              />
+            </Field>
+            <Field
+              hint="Adds a one-tap Call Owner button on the phone's Lost Mode screen."
+              htmlFor="lost-mode-contact"
+              label="Callback phone number (optional)"
+            >
+              <Input
+                autoComplete="tel"
+                id="lost-mode-contact"
+                inputMode="tel"
+                maxLength={24}
+                onChange={(event) => setLostContact(event.target.value)}
+                placeholder="+1 555 010 1234"
+                type="tel"
+                value={lostContact}
+              />
+            </Field>
+          </div>
+        ) : null}
+      </Dialog>
 
       <Dialog
         description="The message appears as a notification on the device. Keep it short and actionable."

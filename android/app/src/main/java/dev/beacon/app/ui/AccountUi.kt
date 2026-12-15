@@ -1,14 +1,26 @@
 package dev.beacon.app.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
+import android.view.Display
+import android.view.Surface
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -64,6 +76,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -75,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import dev.beacon.app.core.GeofenceMath
+import dev.beacon.app.location.CompassMath
 import dev.beacon.app.network.LinkedDevice
 import dev.beacon.app.network.LinkedDeviceLocation
 import dev.beacon.app.ui.components.BeaconButton
@@ -83,11 +97,13 @@ import dev.beacon.app.ui.components.BeaconOutlinedButton
 import dev.beacon.app.ui.components.EmptyNote
 import dev.beacon.app.ui.components.ErrorBanner
 import dev.beacon.app.ui.components.FieldColors
+import dev.beacon.app.ui.components.FindMyMap
 import dev.beacon.app.ui.components.MonoLabel
 import dev.beacon.app.ui.components.SectionHeader
 import dev.beacon.app.ui.components.StatusDot
 import dev.beacon.app.ui.components.WarningBanner
 import dev.beacon.app.ui.components.relativeTime
+import kotlinx.coroutines.delay
 import dev.beacon.app.ui.theme.Accent
 import dev.beacon.app.ui.theme.Danger
 import dev.beacon.app.ui.theme.MutedDark
@@ -660,14 +676,35 @@ private fun DirectionView(
 ) {
     val context = LocalContext.current
     val location = device.lastLocation
+    var isVisible by remember { mutableStateOf(false) }
+    LifecycleStartEffect(Unit) {
+        isVisible = true
+        onStopOrDispose { isVisible = false }
+    }
+    LaunchedEffect(device.id, isVisible) {
+        while (isVisible) {
+            delay(15_000L)
+            onRefresh()
+        }
+    }
+
+    val liveOrigin = rememberLiveOrigin(
+        initialLatitude = originLatitude,
+        initialLongitude = originLongitude,
+        initialAccuracyM = originAccuracyM,
+    )
+    val myLat = liveOrigin.latitude
+    val myLon = liveOrigin.longitude
+    val myAcc = liveOrigin.accuracyM
+
     val distance = if (
         location != null &&
-        originLatitude != null &&
-        originLongitude != null
+        myLat != null &&
+        myLon != null
     ) {
         GeofenceMath.distanceMeters(
-            originLatitude,
-            originLongitude,
+            myLat,
+            myLon,
             location.latitude,
             location.longitude,
         )
@@ -676,19 +713,20 @@ private fun DirectionView(
     }
     val bearing = if (
         location != null &&
-        originLatitude != null &&
-        originLongitude != null
+        myLat != null &&
+        myLon != null
     ) {
         GeofenceMath.bearingDegrees(
-            originLatitude,
-            originLongitude,
+            myLat,
+            myLon,
             location.latitude,
             location.longitude,
         )
     } else {
         null
     }
-    val heading = rememberDeviceHeading(originLatitude, originLongitude)
+    val compass = rememberCompassHeading(myLat, myLon)
+    val heading = compass.headingDeg
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(
@@ -716,6 +754,27 @@ private fun DirectionView(
         }
     }
 
+    if (location != null) {
+        BeaconCard {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(205.dp)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+            ) {
+                FindMyMap(
+                    targetLatitude = location.latitude,
+                    targetLongitude = location.longitude,
+                    originLatitude = myLat,
+                    originLongitude = myLon,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
     BeaconCard {
         Column(
             modifier = Modifier
@@ -732,8 +791,9 @@ private fun DirectionView(
                 overflow = TextOverflow.Ellipsis,
             )
             if (location != null) {
+                val myAccText = myAcc?.let { "  ·  You \u00b1${accuracyLabel(it)}" }.orEmpty()
                 Text(
-                    "Last fix ${relativeTime(location.recordedAt)}  ·  \u00b1${accuracyLabel(location.accuracyM)}",
+                    "Target ${relativeTime(location.recordedAt)} (\u00b1${accuracyLabel(location.accuracyM)})$myAccText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -743,7 +803,7 @@ private fun DirectionView(
             CompassDial(
                 bearing = bearing,
                 heading = heading,
-                hasOrigin = originLatitude != null && originLongitude != null,
+                hasOrigin = myLat != null && myLon != null,
                 modifier = Modifier.size(228.dp),
             )
             Spacer(Modifier.height(14.dp))
@@ -754,11 +814,11 @@ private fun DirectionView(
                     style = MaterialTheme.typography.displayLarge,
                 )
                 Text(
-                    "${cardinal(bearing)} of you",
+                    "${cardinal(bearing)} of you  ·  Straight-line",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else if (originLatitude == null || originLongitude == null) {
+            } else if (myLat == null || myLon == null) {
                 WarningBanner(
                     "This phone has no location fix. Allow location access to draw the direction arrow.",
                 )
@@ -768,18 +828,25 @@ private fun DirectionView(
                 )
             }
 
+            if (compass.needsCalibration) {
+                Spacer(Modifier.height(10.dp))
+                WarningBanner(
+                    "Compass accuracy is low. Move this phone slowly in a figure-8 to calibrate magnetic north.",
+                )
+            }
+
             Spacer(Modifier.height(8.dp))
             Text(
                 if (heading == null) {
-                    "No compass on this phone. The arrow points from true north, so hold the top of the phone toward north for a true reading."
+                    "No compass sensor on this phone. The arrow points from true north, so hold the top edge facing north."
                 } else {
-                    "Hold the phone flat with its top edge pointing ahead. The arrow follows the compass; accuracy is limited by both devices' location fixes."
+                    "Works flat or held upright; follows live phone heading and GPS while this screen stays open."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (originLatitude == null || originLongitude == null) {
+            if (myLat == null || myLon == null) {
                 Spacer(Modifier.height(10.dp))
                 BeaconButton(
                     text = "Allow location",
@@ -816,7 +883,7 @@ private fun DirectionView(
 
     Spacer(Modifier.height(12.dp))
     Text(
-        "A straight-line bearing, not a walking route. Maps is the right tool for streets, doors and public transport.",
+        "Straight-line bearing shown above (driving or walking routes in Maps follow roads and will be longer).",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -1186,18 +1253,115 @@ private fun CheckCircleHint() {
  * current fix, so the direction arrow is true-north based rather than
  * magnetic-north based. This uses platform sensors only: no Play services.
  */
+private data class CompassReading(
+    val headingDeg: Float? = null,
+    val needsCalibration: Boolean = false,
+)
+
+private data class OriginFix(
+    val latitude: Double?,
+    val longitude: Double?,
+    val accuracyM: Double?,
+)
+
+@SuppressLint("MissingPermission")
 @Composable
-private fun rememberDeviceHeading(
+private fun rememberLiveOrigin(
+    initialLatitude: Double?,
+    initialLongitude: Double?,
+    initialAccuracyM: Double?,
+): OriginFix {
+    val context = LocalContext.current
+    var origin by remember(initialLatitude, initialLongitude, initialAccuracyM) {
+        mutableStateOf(OriginFix(initialLatitude, initialLongitude, initialAccuracyM))
+    }
+
+    LifecycleStartEffect(Unit) {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val manager = context.getSystemService(LocationManager::class.java)
+        if ((!fine && !coarse) || manager == null) {
+            onStopOrDispose { }
+        } else {
+            var lastGpsTime = 0L
+            var lastGpsAcc = Float.MAX_VALUE
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    val now = System.currentTimeMillis()
+                    val acc = if (location.hasAccuracy()) location.accuracy else 2_000f
+                    if (location.provider == LocationManager.GPS_PROVIDER) {
+                        lastGpsTime = now
+                        lastGpsAcc = acc
+                    } else if (now - lastGpsTime < 30_000L && lastGpsAcc <= 45f && acc > lastGpsAcc * 1.5f) {
+                        return
+                    }
+                    origin = OriginFix(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        accuracyM = acc.toDouble(),
+                    )
+                }
+
+                override fun onProviderEnabled(provider: String) = Unit
+                override fun onProviderDisabled(provider: String) = Unit
+
+                @Suppress("OVERRIDE_DEPRECATION")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+            }
+            for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                try {
+                    if (manager.isProviderEnabled(provider)) {
+                        manager.requestLocationUpdates(provider, 3_000L, 1f, listener, Looper.getMainLooper())
+                    }
+                } catch (_: Exception) {
+                    // Ignore missing provider or permission edge cases.
+                }
+            }
+            onStopOrDispose {
+                try {
+                    manager.removeUpdates(listener)
+                } catch (_: Exception) {
+                    // Already removed.
+                }
+            }
+        }
+    }
+    return origin
+}
+
+/**
+ * True-north compass reading using 3D rotation matrix vector projection
+ * (avoids Euler gimbal lock when tilted upright) with display-rotation
+ * awareness and accelerometer + magnetometer fallback on gyro-less devices.
+ */
+@Composable
+private fun rememberCompassHeading(
     latitude: Double?,
     longitude: Double?,
-): Float? {
+): CompassReading {
     val context = LocalContext.current
-    var heading by remember { mutableStateOf<Float?>(null) }
+    var reading by remember { mutableStateOf(CompassReading()) }
     val manager = remember(context) {
         context.getSystemService(SensorManager::class.java)
     }
-    val sensor = remember(manager) {
+    val displayManager = remember(context) {
+        context.getSystemService(DisplayManager::class.java)
+    }
+    val rotationSensor = remember(manager) {
         manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: manager?.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+    }
+    val accelSensor = remember(manager, rotationSensor) {
+        if (rotationSensor == null) manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+    }
+    val magSensor = remember(manager, rotationSensor) {
+        if (rotationSensor == null) manager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) else null
     }
     val declination = remember(latitude, longitude) {
         if (latitude != null && longitude != null) {
@@ -1216,45 +1380,82 @@ private fun rememberDeviceHeading(
         }
     }
 
-    LifecycleStartEffect(manager, sensor, declination) {
-        if (manager == null || sensor == null) {
-            heading = null
+    LifecycleStartEffect(manager, rotationSensor, accelSensor, magSensor, declination) {
+        val sensorManager = manager
+        val hasHardware = sensorManager != null &&
+            (rotationSensor != null || (accelSensor != null && magSensor != null))
+        if (!hasHardware || sensorManager == null) {
+            reading = CompassReading()
             onStopOrDispose { }
         } else {
             val rotation = FloatArray(9)
-            val orientation = FloatArray(3)
+            val gravity = FloatArray(3)
+            val geomagnetic = FloatArray(3)
+            var hasGravity = false
+            var hasMagnetic = false
+
+            fun currentDisplayRotation(): Int =
+                displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     try {
-                        SensorManager.getRotationMatrixFromVector(rotation, event.values)
-                        SensorManager.getOrientation(rotation, orientation)
-                        var degrees = Math.toDegrees(orientation[0].toDouble()).toFloat()
-                        degrees += declination
-                        degrees = ((degrees % 360f) + 360f) % 360f
-                        val previous = heading
-                        heading = if (previous == null) {
-                            degrees
-                        } else {
-                            var delta = degrees - previous
-                            if (delta > 180f) delta -= 360f
-                            if (delta < -180f) delta += 360f
-                            ((previous + delta * 0.25f) % 360f + 360f) % 360f
+                        val ready = when (event.sensor.type) {
+                            Sensor.TYPE_ROTATION_VECTOR,
+                            Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR,
+                            -> {
+                                SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                                true
+                            }
+                            Sensor.TYPE_ACCELEROMETER -> {
+                                System.arraycopy(event.values, 0, gravity, 0, 3)
+                                hasGravity = true
+                                hasMagnetic && SensorManager.getRotationMatrix(rotation, null, gravity, geomagnetic)
+                            }
+                            Sensor.TYPE_MAGNETIC_FIELD -> {
+                                System.arraycopy(event.values, 0, geomagnetic, 0, 3)
+                                hasMagnetic = true
+                                hasGravity && SensorManager.getRotationMatrix(rotation, null, gravity, geomagnetic)
+                            }
+                            else -> false
                         }
+                        if (!ready) return
+                        val next = CompassMath.trueNorthHeadingDegrees(
+                            rotationMatrix = rotation,
+                            displayRotation = currentDisplayRotation(),
+                            declinationDegrees = declination,
+                        ) ?: return
+                        reading = reading.copy(
+                            headingDeg = CompassMath.smoothHeading(reading.headingDeg, next),
+                        )
                     } catch (_: Exception) {
-                        heading = null
+                        // Ignore malformed sensor frame.
                     }
                 }
 
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+                    val isMagSource = sensor?.type == Sensor.TYPE_ROTATION_VECTOR ||
+                        sensor?.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR ||
+                        sensor?.type == Sensor.TYPE_MAGNETIC_FIELD
+                    if (!isMagSource) return
+                    val low = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
+                        accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+                    reading = reading.copy(needsCalibration = low)
+                }
             }
-            manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+            if (rotationSensor != null) {
+                sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+            } else {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_UI)
+            }
             onStopOrDispose {
-                manager.unregisterListener(listener)
+                sensorManager.unregisterListener(listener)
             }
         }
     }
 
-    return heading
+    return reading
 }
 
 private fun openMaps(context: Context, device: LinkedDevice) {

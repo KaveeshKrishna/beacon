@@ -1,9 +1,9 @@
 import "server-only";
 
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { commands, geofences, type Device } from "@/db/schema";
+import { commands, geofences, mobileSessions, type Device } from "@/db/schema";
 
 import { decryptSecret } from "@/lib/crypto";
 
@@ -84,17 +84,31 @@ export async function deviceRuntimeConfig(device: Device) {
     }
   }
 
-  const fenceRows = await db()
-    .select({
-      id: geofences.id,
-      name: geofences.name,
-      centerLat: geofences.centerLat,
-      centerLon: geofences.centerLon,
-      radiusM: geofences.radiusM,
-    })
-    .from(geofences)
-    .where(eq(geofences.deviceId, device.id))
-    .orderBy(asc(geofences.createdAt));
+  const now = new Date();
+  const [fenceRows, mobileRows] = await Promise.all([
+    db()
+      .select({
+        id: geofences.id,
+        name: geofences.name,
+        centerLat: geofences.centerLat,
+        centerLon: geofences.centerLon,
+        radiusM: geofences.radiusM,
+      })
+      .from(geofences)
+      .where(eq(geofences.deviceId, device.id))
+      .orderBy(asc(geofences.createdAt)),
+    db()
+      .select({ id: mobileSessions.id })
+      .from(mobileSessions)
+      .where(
+        and(
+          eq(mobileSessions.deviceId, device.id),
+          isNull(mobileSessions.revokedAt),
+          gt(mobileSessions.refreshExpiresAt, now),
+        ),
+      )
+      .limit(1),
+  ]);
 
   return {
     trackingProfile: device.trackingProfile,
@@ -102,6 +116,7 @@ export async function deviceRuntimeConfig(device: Device) {
     offlineAlertMinutes: device.config?.offlineAlertMinutes ?? 45,
     fallbackSmsNumber,
     geofences: fenceRows satisfies DeviceGeofenceConfig[],
-    serverTime: new Date().toISOString(),
+    mobileSessionActive: mobileRows.length > 0,
+    serverTime: now.toISOString(),
   };
 }

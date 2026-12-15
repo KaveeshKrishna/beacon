@@ -121,9 +121,9 @@ A unique periodic worker syncs on a profile-controlled cadence:
 
 WorkManager is inexact. Doze, App Standby, and OEM task killers can delay a run by hours. A failed attempt uses exponential backoff starting at 30 seconds. The worker captures one fix, uploads the queue, sends a heartbeat when due, and processes returned commands.
 
-A heartbeat is sent at most every 10 minutes, even when the queue still has points. It carries battery level, charging state, network type, SIM state, app version, and Android version. This is what powers offline and low-battery alerts.
+A heartbeat is only sent separately (at most every 25 minutes) when no location batch was just uploaded: every successful `POST /api/device/locations` upload already updates battery level, charging state, network type, SIM state, app/Android version, and any newly refreshed `fcmToken`, cutting background requests roughly in half.
 
-When no foreground service runs, a separate control worker polls commands, sends a due heartbeat, and checks whether the mobile account link was revoked. It never requests a location fix, so it adds one small HTTPS request per period instead of competing with the check-in cadence. The period follows the tracking profile: 30 minutes on `low`, 15 minutes on `balanced` and `high`.
+When FCM push is configured (`FcmBridge` + `BeaconMessagingService`), dashboard commands wake the device within seconds and `BeaconControlWorker` scales back to a 12-hour safety check. Without FCM, `BeaconControlWorker` polls commands at 30 minutes (`60` minutes on the `low` profile), and checks `config.mobileSessionActive` returned in regular sync responses instead of making extra polling requests.
 
 ### Lost mode: foreground service
 
@@ -159,13 +159,13 @@ The check-in card exposes separate **inside fences** and **outside fences** valu
 
 Fences can be created from the dashboard or drawn in the app: **Geofences → Add**. The editor is a full-screen map. Tap the map to move the centre, drag the orange radius handle, or use the slider and presets (50 m–5 km). It creates the fence through `POST /api/device/geofences` using the device token. The token is scoped to one device, so the app can only list, create, and delete its own fences. The server still performs enter/exit evaluation and notifications on ingest; the app's copy of the geometry also decides the next check-in. Both editors recommend a 150–250 m radius for a home because indoor fixes wander.
 
-**Instant fence alerts** (on by default) keeps a foreground watcher running in Automatic mode when at least one fence exists. Its cadence adapts to the cached state:
+**Instant fence alerts** (on by default) no longer keep a 24/7 location foreground service running. Instead:
 
-- Near a fence boundary (within 250 m) or with no baseline yet: a fix every two minutes from GPS and network with a 50 m displacement filter.
-- Deep inside or far outside every fence: a fix every five minutes, network only with a 100 m displacement filter. GPS is used only when the network provider is disabled.
-- Lost mode overrides both with 30-second high-accuracy fixes.
+- When Google Play Services are available, `GeofenceMonitor` registers OS-level circular regions (`GeofencingClient`) whose `GeofenceTransitionReceiver` triggers a verification sync when boundaries are crossed.
+- Regardless of Play Services (including de-Googled builds), hardware `Sensor.TYPE_SIGNIFICANT_MOTION` (`SignificantMotionWatcher`) and Wi-Fi connectivity changes (`NetworkCallback` in `BeaconApplication`) trigger debounced edge checks.
+- Whenever a fix produces a `PENDING` boundary crossing, Beacon schedules one quick `WorkManager` verification fix ~25 seconds later (`> 20 s` confirmation gap) so real arrivals/departures alert promptly without draining the battery while stationary.
 
-Each fix runs the same state machine as the server: an accuracy gate, a deadband around the radius, two consecutive readings for a shallow crossing, an immediate deep crossing, and a monotonic fix watermark. Only a confirmed crossing triggers an immediate upload and scheduler restart; a pending or deadband reading does not. A once-a-minute ticker requests the configured check-in when it is due and Android has not delivered a location callback, so a stationary phone does not drift off cadence. The same service polls commands every five minutes. This is the app-only way to notice a crossing within minutes without Google Play services; the cost is the required foreground-service notification. Turning it off, refusing the foreground service, or using a fixed interval returns to detection at the next scheduled check-in. New or changed fence geometry resets the baseline, so the first fix after a sync cannot create a false event.
+Each fix runs the exact same state machine as the server: a `40–350 m` accuracy gate (`min(350, max(40, radius * 0.45))`), a `1.15σ` deadband around the radius (`min(max(acc * 1.15, 30), radius * 0.35)`), two consecutive consistent readings at least `20 s` apart (with no single-fix `deep` bypass), and a monotonic fix watermark. Only a confirmed crossing alerts; coarse `NETWORK_PROVIDER` updates never override recent accurate GPS fixes, and stale `lastKnownLocation` fixes older than 15 minutes (`2` minutes for high accuracy) are ignored. New or changed fence geometry resets the baseline cleanly.
 
 With the watcher off, adaptation is evaluated only when a check-in happens, using the fix just taken. Even with it on, Android can delay the service, an indoor fix may not move, and the server still evaluates the event against the uploaded fix. Fence alerts are faster, not guaranteed instant.
 
@@ -183,10 +183,11 @@ An optional account link lets one phone see the other devices on the same Beacon
 
 **Linked phones.** The account screen lists every active device on the account with its presence, battery, and latest fix. Selecting another device shows:
 
-- straight-line distance and cardinal direction from this phone's current fix;
-- a compass dial that rotates with the phone when a rotation-vector sensor is available;
+- a dual-pin MapLibre overview showing both phones and the dashed straight-line bearing;
+- straight-line distance and cardinal direction computed from live foreground origin GPS and 15-second auto-refreshes;
+- a 3D tilt-compensated compass dial (using `CompassMath` with `ROTATION_VECTOR`, `GEOMAGNETIC_ROTATION_VECTOR`, or accelerometer + magnetometer fallback) plus calibration warnings when magnetic accuracy drops;
 - age, accuracy, provider, and mocked-location warnings;
-- buttons for **Direction** and **Maps** (a `geo:` handoff with an OpenStreetMap fallback).
+- buttons for **Direction** and **Maps** (a `geo:` handoff with an OpenStreetMap fallback for turn-by-turn road routes).
 
 The bearing is calculated from true north and corrected with the local magnetic declination. Without a magnetometer the arrow still points to true north; the screen tells the owner to hold the top of the phone north. This is not a walking route, indoor direction, or a replacement for maps.
 
@@ -348,17 +349,18 @@ dev.beacon.app
 ├── account/                  PKCE link, reconnect, token rotation, recovery eligibility, logout
 ├── core/                     Preferences, intervals, install identity, Keystore crypto, UI state model
 ├── data/                     Location point, queue, device status readers
-├── location/                 Sampler, WorkManager scheduler
+├── location/                 Fused/platform sampler, WorkManager scheduler, GeofenceMonitor, SignificantMotion, CompassMath
+├── push/                     Optional FirebaseMessagingService & safe bridge
 ├── network/                  HttpURLConnection API client and DTOs
-├── sync/                     Sync engine, command handler
-├── tracking/                 Lost-mode and fence-watch foreground service
+├── sync/                     Sync engine, coalesced heartbeats, command handler
+├── tracking/                 Lost-mode and explicit sub-15m interval foreground service
 ├── update/                   Update manifest, verified download, PackageInstaller session, status receiver
-├── work/                     Location worker, control worker, boot receiver
+├── work/                     Location worker, control worker, boot, SIM, and power-state receivers
 ├── notifications/            Channels, alarm, photo and command notices
 ├── security/                 Device admin receiver and wrapper
 ├── sms/                      Rate-limited SMS fallback
 ├── media/                    Alarm player, JPEG preparation
-└── ui/                       Compose screens, components, theme, view model; map-based geofence editor
+└── ui/                       Compose screens, components, theme, view model; dual-pin Find My & geofence maps
 ```
 
 State flows from `AppContainer` into `BeaconViewModel`; there is no second source of truth. The sync mutex is process-wide, so a manual sync, a worker, and the lost-mode poll cannot race each other.
@@ -394,7 +396,7 @@ The app writes almost nothing to logcat by design. Use the in-app status line, t
 | Pairing returns `invalid_code` | Code used, expired, or mistyped | Generate a new code in the dashboard |
 | Reconnect says this device is linked to a different phone | The selected row already has another install fingerprint | Choose the correct device, or pair this phone as a new device |
 | "That reconnect response expired" | The browser code is older than 10 minutes, or the app was rebuilt/reinstalled mid-flow | Start **Reconnect this phone** again |
-| Commands take 15–60 minutes | No FCM; WorkManager is inexact | Use lost mode for a 2-minute poll, or open the app |
+| Commands take 30–60 minutes | FCM not configured or Play Services absent; WorkManager is inexact | Configure Firebase Spark FCM, or use lost mode / open the app |
 | Lost mode says the service was refused | Android 12+ background FGS restriction | Open the app, then enable lost mode again |
 | Lost-mode notification disappeared but tracking continues | Android 14+ allows dismissing ongoing FGS notifications; Beacon does not re-post it | Reopen the app or change tracking mode to refresh it; **Active apps** still shows the service |
 | No tracking with the screen off | Background location denied or OEM battery saver | Grant "Allow all the time"; exempt from battery optimization |
@@ -404,7 +406,7 @@ The app writes almost nothing to logcat by design. Use the in-app status line, t
 | "Recovery becomes available after this phone has been linked for 7 days" | The mobile link is newer than the trust period | Keep the phone linked; use recovery codes or email OTP instead |
 | "Two-factor authentication is not enabled" | The account has no TOTP or email OTP | Nothing to reset; enable MFA in the browser |
 | Linked phones list is empty | No other active devices, or the account link was revoked | Pair the other phone or link this one again |
-| Direction arrow does not move | No rotation-vector sensor, or the phone is flat and still | The arrow still points to true north; hold the top of the phone north |
+| Direction arrow is off or stale | Magnetometer uncalibrated, or road route differs from straight-line distance | Move phone in a figure-8 if warned; check the dual-pin map and use **Maps** for road navigation |
 | Check for updates says the server does not publish updates | `BEACON_ANDROID_*` variables are missing | Set the update variables and redeploy |
 | Install update opens system settings | "Allow installing unknown apps" is off | Allow it for Beacon; the app retries automatically when you return |
 | Play Protect scans or blocks the update | Android has not seen this sideloaded build | Tap **Scan app**, then **Install**; Play Protect is independent of Beacon |

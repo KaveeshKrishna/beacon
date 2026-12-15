@@ -129,14 +129,14 @@ Encrypts:
 | `devices.fcm_token_enc` | `fcm:<deviceId>` |
 | `device_photos.data_enc` | `photo:<deviceId>` |
 
-AES-256-GCM authenticates the context, so a ciphertext cannot be moved between fields. The key must decode to exactly 32 bytes. **There is no built-in rotation command in `v0.1.9`.** Losing the key makes TOTP secrets, SMS numbers, FCM tokens, and photos permanently unreadable; accounts and locations still work.
+AES-256-GCM authenticates the context, so a ciphertext cannot be moved between fields. The key must decode to exactly 32 bytes. **There is no built-in rotation command in `v0.2.0`.** Losing the key makes TOTP secrets, SMS numbers, FCM tokens, and photos permanently unreadable; accounts and locations still work.
 
 To rotate:
 
 1. Generate a new 32-byte base64 key.
 2. Take a verified database backup.
 3. Run a one-off script with both keys available. For each encrypted row, decrypt with the old key and the row's AAD, then re-encrypt with the new key. Preserve the `v1.iv.ciphertext.tag` format.
-4. Update `ENCRYPTION_KEY` in `/opt/beacon/.env.production` and run `systemctl restart beacon` on a VPS, or update it in Vercel and redeploy.
+4. Update `ENCRYPTION_KEY` in `.env` and restart Beacon (`docker compose up -d` or `systemctl restart beacon`), or update it in Vercel and redeploy.
 5. Verify TOTP login, a device heartbeat (SMS number), and one photo fetch.
 6. Keep the old key offline until the backup expires.
 
@@ -161,8 +161,8 @@ Rotate immediately if the secret is exposed. The security cost of a forced re-pa
 Independent of all other secrets. Rotate it and update the scheduler in the same window:
 
 1. Generate a new hex secret.
-2. On a VPS, update `/opt/beacon/.env.production` (the maintenance script reads
-   it on every run); on Vercel, update the project and the external scheduler.
+2. On a VPS, update `.env` (or legacy `.env.production`; the maintenance
+   script reads it on every run); on Vercel, update the project and scheduler.
 3. Restart or redeploy the app so the route sees the new value.
 4. Confirm the next scheduled run returns `200`.
 
@@ -329,7 +329,7 @@ Follow the upgrade checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-backups-and-upgr
 | Resource | Pressure point | Mitigation |
 | --- | --- | --- |
 | PostgreSQL storage | Location rows and photos | Lower `LOCATION_RETENTION_DAYS`; photos are capped per device and 30 days |
-| PostgreSQL connections | Pool exhaustion | Keep `DATABASE_POOL_MAX` below PostgreSQL's `max_connections`; the VPS default is 10 |
+| PostgreSQL connections | Pool exhaustion | Omit `DATABASE_POOL_MAX` on a VPS so `runtime-profile.ts` auto-sizes (`3`–`10` by RAM/CPU), or keep below PostgreSQL `max_connections` |
 | Node process | Photo upload and cron | 1–2 GB RAM is enough for a family instance; the cron route has a 60 s cap |
 | Bandwidth | Photo downloads and map tiles | Map tiles come from OpenFreeMap, not your server; photos are the main cost |
 | Resend | 3,000/month free | Alert cooldowns and per-user opt-in limit volume |

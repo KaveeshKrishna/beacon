@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   accuracyLimitM,
   evaluateGeofenceState,
+  GEOFENCE_CONFIRM_GAP_MS,
   GEOFENCE_CONFIRM_READINGS,
+  GEOFENCE_PENDING_TTL_MS,
   hysteresisMarginM,
   type GeofenceObservation,
   type GeofenceStateSnapshot,
@@ -36,16 +38,16 @@ function observe(
 }
 
 describe("geofence state machine", () => {
-  it("scales the accuracy gate with fence size but never past 500 m", () => {
+  it("scales the accuracy gate with fence size but caps at 350 m", () => {
     expect(accuracyLimitM(50)).toBe(40);
-    expect(accuracyLimitM(250)).toBe(125);
-    expect(accuracyLimitM(800)).toBe(400);
-    expect(accuracyLimitM(5_000)).toBe(500);
+    expect(accuracyLimitM(250)).toBe(112.5);
+    expect(accuracyLimitM(800)).toBe(350);
+    expect(accuracyLimitM(5_000)).toBe(350);
   });
 
-  it("caps hysteresis at a third of the radius", () => {
-    expect(hysteresisMarginM(250, 40)).toBe(30);
-    expect(hysteresisMarginM(250, 8)).toBe(25);
+  it("scales hysteresis by 1.15 sigma and caps at 35% of the radius", () => {
+    expect(hysteresisMarginM(250, 40)).toBe(46);
+    expect(hysteresisMarginM(250, 8)).toBe(30);
     expect(hysteresisMarginM(50, 40)).toBe(17.5);
     expect(hysteresisMarginM(1_000, 900)).toBe(350);
   });
@@ -86,12 +88,79 @@ describe("geofence state machine", () => {
     expect(second.state.pendingInside).toBeNull();
   });
 
-  it("confirms a deep crossing immediately", () => {
+  it("does not confirm a deep jump from a single glitchy fix", () => {
     const state = observe(empty, 100, 40, 0).state;
-    const decision = observe(state, 350, 40, 1);
-    expect(decision.transition).toBe("exit");
-    expect(decision.reason).toBe("deep");
-    expect(decision.state.inside).toBe(false);
+    const first = observe(state, 550, 40, 1);
+    expect(first.transition).toBeNull();
+    expect(first.reason).toBe("pending");
+    expect(first.state.inside).toBe(true);
+    expect(first.state.pendingInside).toBe(false);
+  });
+
+  it("ignores rapid dual-provider fixes inside the confirmation gap", () => {
+    const t0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    let state = evaluateGeofenceState(empty, {
+      distanceM: 100,
+      accuracyM: 30,
+      recordedAt: new Date(t0),
+      radiusM,
+    }).state;
+
+    const first = evaluateGeofenceState(state, {
+      distanceM: 500,
+      accuracyM: 30,
+      recordedAt: new Date(t0 + 60_000),
+      radiusM,
+    });
+    expect(first.reason).toBe("pending");
+    expect(first.transition).toBeNull();
+    state = first.state;
+
+    const rapidSecond = evaluateGeofenceState(state, {
+      distanceM: 510,
+      accuracyM: 30,
+      recordedAt: new Date(t0 + 60_000 + GEOFENCE_CONFIRM_GAP_MS - 5_000),
+      radiusM,
+    });
+    expect(rapidSecond.reason).toBe("pending");
+    expect(rapidSecond.transition).toBeNull();
+    expect(rapidSecond.state.pendingSince).toEqual(first.state.pendingSince);
+
+    const confirmed = evaluateGeofenceState(rapidSecond.state, {
+      distanceM: 520,
+      accuracyM: 30,
+      recordedAt: new Date(t0 + 60_000 + GEOFENCE_CONFIRM_GAP_MS + 1_000),
+      radiusM,
+    });
+    expect(confirmed.reason).toBe("confirmed");
+    expect(confirmed.transition).toBe("exit");
+    expect(confirmed.state.inside).toBe(false);
+  });
+
+  it("expires stale pending crossings after the TTL", () => {
+    const t0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    const baseline = evaluateGeofenceState(empty, {
+      distanceM: 100,
+      accuracyM: 30,
+      recordedAt: new Date(t0),
+      radiusM,
+    }).state;
+    const pending = evaluateGeofenceState(baseline, {
+      distanceM: 400,
+      accuracyM: 30,
+      recordedAt: new Date(t0 + 60_000),
+      radiusM,
+    }).state;
+
+    const afterExpiry = evaluateGeofenceState(pending, {
+      distanceM: 400,
+      accuracyM: 30,
+      recordedAt: new Date(t0 + 60_000 + GEOFENCE_PENDING_TTL_MS + 60_000),
+      radiusM,
+    });
+    expect(afterExpiry.reason).toBe("pending");
+    expect(afterExpiry.transition).toBeNull();
+    expect(afterExpiry.state.inside).toBe(true);
   });
 
   it("confirms a shallow entrance after a second reading", () => {

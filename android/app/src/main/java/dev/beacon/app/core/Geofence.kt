@@ -142,7 +142,6 @@ enum class GeofenceDecisionReason {
     STABLE,
     PENDING,
     CONFIRMED,
-    DEEP,
     NO_FENCES,
 }
 
@@ -164,14 +163,16 @@ data class GeofenceDecision(
  */
 object GeofenceEvaluator {
     const val CONFIRM_READINGS = 2
+    const val CONFIRM_GAP_MS = 20_000L
+    const val PENDING_TTL_MS = 150 * 60_000L
 
     fun accuracyLimitM(radiusM: Int): Double =
-        max(40.0, min(500.0, max(1.0, radiusM.toDouble()) * 0.5))
+        max(40.0, min(350.0, max(1.0, radiusM.toDouble()) * 0.45))
 
     fun hysteresisMarginM(radiusM: Int, accuracyM: Double): Double {
         val radius = max(1.0, radiusM.toDouble())
         val accuracy = if (accuracyM.isFinite() && accuracyM > 0.0) accuracyM else 2_000.0
-        return min(max(accuracy * 0.75, 25.0), radius * 0.35)
+        return min(max(accuracy * 1.15, 30.0), radius * 0.35)
     }
 
     fun evaluate(
@@ -255,27 +256,27 @@ object GeofenceEvaluator {
             )
         }
 
-        val deep = (candidate && distance <= target.radiusM - 2 * margin) ||
-            (!candidate && distance >= target.radiusM + 2 * margin)
-
-        if (deep) {
-            return crossingDecision(
-                current = current,
-                target = target,
-                candidate = candidate,
-                recordedAt = recordedAt,
-                reason = GeofenceDecisionReason.DEEP,
-            )
-        }
-
-        if (current.pendingInside == candidate) {
-            return crossingDecision(
-                current = current,
-                target = target,
-                candidate = candidate,
-                recordedAt = recordedAt,
-                reason = GeofenceDecisionReason.CONFIRMED,
-            )
+        if (current.pendingInside == candidate && current.pendingSince != null) {
+            val elapsedMs = recordedAt - current.pendingSince
+            if (elapsedMs in CONFIRM_GAP_MS..PENDING_TTL_MS) {
+                return crossingDecision(
+                    current = current,
+                    target = target,
+                    candidate = candidate,
+                    recordedAt = recordedAt,
+                    reason = GeofenceDecisionReason.CONFIRMED,
+                )
+            }
+            if (elapsedMs < CONFIRM_GAP_MS) {
+                return GeofenceDecision(
+                    state = withWatermark.copy(
+                        pendingInside = candidate,
+                        pendingSince = current.pendingSince,
+                    ),
+                    crossing = null,
+                    reason = GeofenceDecisionReason.PENDING,
+                )
+            }
         }
 
         return GeofenceDecision(

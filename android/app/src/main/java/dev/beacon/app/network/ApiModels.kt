@@ -17,6 +17,8 @@ data class DeviceConfig(
     val offlineAlertMinutes: Int,
     val fallbackSmsNumber: String?,
     val geofences: List<GeofenceInfo>,
+    val mobileSessionActive: Boolean = true,
+    val fallbackSmsProvided: Boolean = true,
 )
 
 data class DeviceCommand(

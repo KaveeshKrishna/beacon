@@ -1,3 +1,5 @@
+delete process.env.SITE_MODE;
+delete process.env.TRUSTED_PROXY;
 (process.env as Record<string, string | undefined>).NODE_ENV = "test";
 process.env.APP_URL = "http://localhost:3000";
 process.env.DATABASE_URL =

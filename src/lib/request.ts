@@ -33,8 +33,9 @@ function normalizeIp(value: string | null | undefined): string | null {
  */
 export function clientIp(request: NextRequest | Request): string {
   const headers = request.headers;
+  const trustedProxy = getEnv().TRUSTED_PROXY;
 
-  if (getEnv().TRUSTED_PROXY === "vercel" && process.env.VERCEL === "1") {
+  if (trustedProxy === "vercel" && process.env.VERCEL === "1") {
     const real = normalizeIp(headers.get("x-real-ip"));
     if (real) return real;
 
@@ -45,7 +46,16 @@ export function clientIp(request: NextRequest | Request): string {
     if (last) return last;
   }
 
-  if (getEnv().TRUSTED_PROXY === "forwarded") {
+  if (trustedProxy === "cloudflare") {
+    const cf = normalizeIp(headers.get("cf-connecting-ip"));
+    if (cf) return cf;
+
+    const forwarded = headers.get("x-forwarded-for");
+    const last = normalizeIp(forwarded?.split(",").at(-1));
+    if (last) return last;
+  }
+
+  if (trustedProxy === "forwarded") {
     const forwarded = headers.get("x-forwarded-for");
     const last = normalizeIp(forwarded?.split(",").at(-1));
     if (last) return last;

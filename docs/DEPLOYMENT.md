@@ -10,8 +10,11 @@ schema.
 > this document is Vercel-specific.
 
 The reference managed stack is **Vercel Hobby + Neon Free + OpenFreeMap**, with
-optional Relay/Resend for email. Server-side FCM plumbing exists, but the
-Android client does not register for push in `v0.1.9`.
+optional Relay/Resend for email and optional Firebase Spark FCM push wake-ups.
+For long-term reliability and avoiding serverless CPU limits, the primary
+recommended stack is a self-hosted VPS or home laptop behind Caddy / Cloudflare
+(see [VPS.md](VPS.md)) using either local PostgreSQL or Neon DB with
+[Cloudflare Worker edge failover](../deploy/cloudflare-worker/README.md).
 
 If you change any of these choices, keep three invariants: HTTPS everywhere, a
 PostgreSQL database with TLS when it is remote, and a scheduler that can call
@@ -53,7 +56,7 @@ Upgrading to 0.1.7 also adds no migrations and no new server environment variabl
 
 Upgrading to 0.1.8 is a client-only change. It adds no migrations and no new server environment variables. Replace the release assets and let the update endpoint serve the new APK. Devices on 0.1.7 can be offered 0.1.8, but the old `ACTION_VIEW` handoff may fail on newer Android releases; if it does, sideload 0.1.8 manually once. From 0.1.8 onward, **Install update** uses the `PackageInstaller` session and installs in place.
 
-Upgrading to 0.1.9 requires one migration before the new server serves traffic: `drizzle/0005_old_juggernaut.sql`. It adds `geofences.pending_inside`, `pending_since`, and `last_fix_at`, all nullable, and no indexes. Existing fences work unchanged; the first accepted fix after the deploy establishes a baseline instead of sending an alert. There are no new environment variables. Deploy the server first so old clients keep working, then publish the APK; a 0.1.8 client is accepted by the new server but does not get the adaptive watcher or the new queue behaviour.
+Upgrading to 0.2.0 adds optional `SITE_MODE` (`public` / `private`), `TRUSTED_PROXY=cloudflare`, optional auto-tuned `DATABASE_POOL_MAX`, coalesced location/heartbeat ingestion, chronological batch geofence evaluation (no single-fix bypass, 20-second confirmation gap), optional Firebase Spark FCM registration in Android (`v0.2.0`, `versionCode 11`), Docker auto-tuning, and automated GitHub Release builds. No database schema migration is required between `0.1.9` and `0.2.0`.
 
 > **Never point a production `db:push` at a database with real data.** `db:push` is a development convenience and can drop columns. Use `db:migrate` for deployments.
 
@@ -71,7 +74,7 @@ Upgrading to 0.1.9 requires one migration before the new server serves traffic: 
 | Variable | Example | Notes |
 | --- | --- | --- |
 | `APP_URL` | `https://beacon.example.com` | Final HTTPS origin, no trailing slash. Used for cookies, email links, and origin checks. |
-| `TRUSTED_PROXY` | `vercel` | `vercel`, `forwarded`, or `none`. See the reverse proxy note below. |
+| `TRUSTED_PROXY` | `vercel` | `vercel`, `forwarded`, `cloudflare`, or `none`. See the reverse proxy note below. |
 | `DATABASE_URL` | `postgresql://...-pooler.../beacon?sslmode=require` | Neon pooled string. |
 | `DATABASE_DRIVER` | `neon` (inferred) | Optional. `neon` uses Neon's HTTP driver; `postgres` uses the standard protocol. Inferred from the URL when unset. |
 | `AUTH_SECRET` | 32 random bytes, base64 | Signs HMACs for sessions, tokens, and IP hashes. |
@@ -91,6 +94,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `ALLOW_SIGNUPS` | `true` | Set `false` after creating your account on a private instance. |
+| `SITE_MODE` | `public` | Set `private` to hide the marketing homepage and show Sign In directly on `/`. |
 | `MAX_DEVICES_PER_USER` | `10` | Keep small on free tiers. |
 | `SESSION_TTL_DAYS` | `30` | 1–90. |
 | `LOCATION_RETENTION_DAYS` | `90` | 7–730. |

@@ -72,7 +72,16 @@ export async function POST(
     if (!device) throw new ApiError(404, "not_found", "Device not found.");
 
     const payload: CommandPayload =
-      input.type === "MESSAGE" ? { message: input.message } : {};
+      input.type === "MESSAGE"
+        ? { message: input.message }
+        : input.type === "LOST_MODE_ON"
+          ? {
+              ...(input.message ? { message: input.message } : {}),
+              ...(input.contactNumber
+                ? { contactNumber: input.contactNumber }
+                : {}),
+            }
+          : {};
 
     const expiresAt = new Date(
       Date.now() + COMMAND_TTL_MINUTES * 60_000,

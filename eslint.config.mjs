@@ -11,6 +11,7 @@ const config = [
       ".next/**",
       "node_modules/**",
       "drizzle/**",
+      "deploy/**",
       "public/**",
       "android/**",
       "next-env.d.ts",
