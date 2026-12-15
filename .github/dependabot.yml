@@ -57,6 +57,10 @@ updates:
         versions: [">= 9.0.0"]
       - dependency-name: "com.android.application"
         versions: [">= 9.0.0"]
+      - dependency-name: "org.jetbrains.kotlin.android"
+        versions: [">= 2.3.0"]
+      - dependency-name: "org.jetbrains.kotlin.plugin.compose"
+        versions: [">= 2.3.0"]
 
   - package-ecosystem: github-actions
     directory: /
