@@ -172,7 +172,7 @@ export function PhotosTab({
                 size="sm"
                 variant="secondary"
               >
-                Request a photo
+                Request photo
               </Button>
             )}
           </div>

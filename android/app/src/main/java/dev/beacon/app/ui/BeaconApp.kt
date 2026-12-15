@@ -1863,8 +1863,8 @@ private fun InfoRow(label: String, value: String) {
 }
 
 private fun profileLabel(profile: String): String = when (profile) {
-    "low" -> "Battery saver"
-    "high" -> "High accuracy"
+    "low" -> "Low power"
+    "high" -> "High frequency"
     else -> "Balanced"
 }
 

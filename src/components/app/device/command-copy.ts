@@ -39,7 +39,7 @@ export const COMMAND_CONFIRMATIONS: Partial<
     type: "LOST_MODE_OFF",
     title: "Exit lost mode?",
     description:
-      "The alarm and lost screen stop, and the device returns to the balanced tracking profile.",
+      "The alarm and lost screen stop, and the device returns to its configured tracking profile.",
     confirmLabel: "Exit lost mode",
   },
   CAPTURE_PHOTO: {

@@ -63,7 +63,7 @@ export function CommandsTab({
             size="sm"
             variant="secondary"
           >
-            Locate
+            Locate now
           </Button>
           <Button
             icon={<RefreshCw className="size-3.5" />}
@@ -89,11 +89,13 @@ export function CommandsTab({
           </p>
           <Button
             className="mt-4"
+            icon={<Crosshair className="size-3.5" />}
+            loading={sending === "LOCATE_NOW"}
             onClick={() => void onSendCommand("LOCATE_NOW")}
             size="sm"
             variant="secondary"
           >
-            Request a location
+            Locate now
           </Button>
         </div>
       ) : (

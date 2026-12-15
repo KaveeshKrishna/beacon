@@ -476,7 +476,7 @@ export function DeviceOverview({
               />
               <ActionButton
                 icon={RefreshCw}
-                label="Force sync"
+                label="Sync now"
                 loading={sending === "SYNC_NOW"}
                 onClick={() => void onSendCommand("SYNC_NOW")}
               />

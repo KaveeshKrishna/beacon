@@ -125,9 +125,10 @@ export function GeofencesTab({
       <section className="card">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
-            <h2 className="text-[12.5px] font-semibold">Geofences</h2>
+            <h2 className="text-[12.5px] font-semibold">Saved geofences</h2>
             <p className="mt-0.5 text-[10.5px] text-faint">
-              Checked server-side against every accepted fix.
+              Checked server-side against every accepted fix. Switches update
+              each existing fence immediately.
             </p>
           </div>
           <span className="mono text-[10px] text-faint">{geofences.length}/20</span>
@@ -190,22 +191,20 @@ export function GeofencesTab({
                   </button>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 pl-9">
-                  <label className="flex items-center gap-2 text-[10.5px] text-muted">
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 pl-9">
+                  <label className="flex items-center gap-2 text-[11px] text-muted">
                     <Switch
                       checked={fence.notifyOnEnter}
                       onCheckedChange={(value) => void toggle(fence, "notifyOnEnter", value)}
-                      className="scale-[0.82]"
                     />
-                    Enter alert
+                    Notify on enter
                   </label>
-                  <label className="flex items-center gap-2 text-[10.5px] text-muted">
+                  <label className="flex items-center gap-2 text-[11px] text-muted">
                     <Switch
                       checked={fence.notifyOnExit}
                       onCheckedChange={(value) => void toggle(fence, "notifyOnExit", value)}
-                      className="scale-[0.82]"
                     />
-                    Exit alert
+                    Notify on exit
                   </label>
                 </div>
               </li>
@@ -310,6 +309,9 @@ export function GeofencesTab({
           )}
 
           <div className="space-y-2 border-t border-line pt-3">
+            <p className="text-[10.5px] font-medium text-faint">
+              New fence alerts
+            </p>
             <label className="flex items-center justify-between gap-3 text-[11px] text-muted">
               Notify on enter
               <Switch checked={notifyEnter} onCheckedChange={setNotifyEnter} />
@@ -324,8 +326,8 @@ export function GeofencesTab({
             Create geofence
           </Button>
           <p className="text-[10px] leading-4 text-faint">
-            Alerts respect your notification preferences and are delivered by
-            email. At least one channel must be enabled.
+            Email alerts apply when geofence notifications are enabled in account
+            settings. Leave both off to use a fence only for check-in intervals.
           </p>
         </form>
       </section>

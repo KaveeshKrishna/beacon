@@ -335,7 +335,7 @@ export default async function OverviewPage() {
                       device.status === "lost" ||
                       device.presence !== "online" ||
                       (device.batteryLevel !== null &&
-                        device.batteryLevel <= 20 &&
+                        device.batteryLevel <= 15 &&
                         !device.isCharging),
                   )
                   .slice(0, 4)

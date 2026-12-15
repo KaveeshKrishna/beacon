@@ -10,6 +10,17 @@ updates:
       web-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "next"
+        versions: [">= 16.0.0"]
+      - dependency-name: "eslint-config-next"
+        versions: [">= 16.0.0"]
+      - dependency-name: "eslint"
+        versions: [">= 10.0.0"]
+      - dependency-name: "typescript"
+        versions: [">= 6.0.0"]
+      - dependency-name: "@types/node"
+        versions: [">= 23.0.0"]
 
   - package-ecosystem: npm
     directory: /deploy/cloudflare-worker
@@ -17,6 +28,15 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
+    groups:
+      worker-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">= 6.0.0"]
+      - dependency-name: "@cloudflare/workers-types"
+        versions: [">= 5.0.0"]
 
   - package-ecosystem: gradle
     directory: /android
@@ -24,6 +44,19 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin.*"
+      androidx:
+        patterns:
+          - "androidx.*"
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "gradle-wrapper"
+        versions: [">= 9.0.0"]
+      - dependency-name: "com.android.application"
+        versions: [">= 9.0.0"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -36,3 +69,6 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]

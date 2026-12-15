@@ -23,7 +23,7 @@ const rows = [
   {
     key: "notifyLowBattery" as const,
     title: "Low battery",
-    copy: "Send an alert when a device reports 20% or lower while not charging. Repeated alerts are rate-limited.",
+    copy: "Send an alert when a device reports 15% or lower while not charging. Repeated alerts are rate-limited.",
   },
   {
     key: "notifySecurity" as const,

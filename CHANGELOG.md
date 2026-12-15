@@ -6,6 +6,15 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
+## 0.2.2 — 2026-12-15
+
+### Fixed
+
+- **Geofence alert toggle clarity & UI consistency (`web` + `android`).** Renamed the saved-fences list card to `Saved geofences` and aligned per-fence switches (`Notify on enter` / `Notify on exit`, uniform switch sizing) with the `Add a geofence` form (`New fence alerts`), while clarifying that email alerts follow account notification settings and both toggles may be turned off for interval-only fences. Standardized command button labels (`Locate now`, `Sync now`, `Request photo`), aligned tracking profile names between Web and Android (`Low power`, `Balanced`, `High frequency`), updated lost-mode exit copy to reference the configured tracking profile, and aligned the low-battery email/attention description and Overview threshold with the server's `<= 15%` alert rule.
+- **Dependabot CI compatibility (`.github/dependabot.yml`).** Grouped `org.jetbrains.kotlin.*` Gradle plugin updates together so Compose compiler and Kotlin Android plugins advance atomically, grouped worker/Android minor & patch updates, and ignored unsupported major bumps (`gradle-wrapper >= 9`, `com.android.application >= 9`, `next >= 16`, `eslint-config-next >= 16`, `eslint >= 10`, `typescript >= 6`, `@types/node >= 23`, `@cloudflare/workers-types >= 5`, and `node` major image jumps beyond 22 LTS).
+
+---
+
 ## 0.2.1 — 2026-12-15
 
 ### Fixed

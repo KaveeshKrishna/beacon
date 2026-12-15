@@ -573,7 +573,7 @@ NEXT_PUBLIC_APK_URL=https://github.com/KaveeshKrishna/beacon/releases/latest/dow
 BEACON_ANDROID_UPDATE_MANIFEST_URL=https://api.github.com/repos/KaveeshKrishna/beacon/releases/latest
 ```
 
-To automate signed APK releases cleanly via GitHub Actions instead of building locally on your workstation or VPS, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (and optional `ANDROID_GOOGLE_SERVICES_JSON` for FCM) in **Repository Secrets**, plus `BEACON_BASE_URL` (for example `https://beacon.example.com`) in **Repository Variables** — pushes to tags like `v0.2.1` automatically test, lint, sign, checksum, and publish `beacon.apk` + `beacon.apk.sha256` via `.github/workflows/release-android.yml`.
+To automate signed APK releases cleanly via GitHub Actions instead of building locally on your workstation or VPS, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (and optional `ANDROID_GOOGLE_SERVICES_JSON` for FCM) in **Repository Secrets**, plus `BEACON_BASE_URL` (for example `https://beacon.example.com`) in **Repository Variables** — pushes to tags like `v0.2.2` automatically test, lint, sign, checksum, and publish `beacon.apk` + `beacon.apk.sha256` via `.github/workflows/release-android.yml`.
 
 Then rebuild, because `NEXT_PUBLIC_APK_URL` is a build-time value:
 
@@ -599,7 +599,7 @@ Set:
 
 ```dotenv
 NEXT_PUBLIC_APK_URL=https://beacon.example.com/downloads/beacon.apk
-BEACON_ANDROID_VERSION=0.2.1
+BEACON_ANDROID_VERSION=0.2.2
 BEACON_ANDROID_APK_URL=https://beacon.example.com/downloads/beacon.apk
 BEACON_ANDROID_APK_SHA256=<the 64-character sha256 output>
 ```
