@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
@@ -77,7 +78,8 @@ object GeofenceMonitor {
         }
 
         val locationManager = context.getSystemService(LocationManager::class.java)
-        val locationEnabled = locationManager?.isLocationEnabled == true
+        val locationEnabled =
+            locationManager != null && LocationManagerCompat.isLocationEnabled(locationManager)
         if (!locationEnabled) {
             resetCache(context)
             return false
