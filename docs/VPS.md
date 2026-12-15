@@ -290,15 +290,18 @@ sudo -u beacon -H bash -lc 'cd /opt/beacon && npm run db:migrate'
 ```
 
 `drizzle.config.ts` loads `.env.local`, then `.env.production`, then `.env`.
-The command applies migrations `0000` through `0005` in order. Confirm:
+The command applies migrations `0000` through `0005` in order. Confirm as the
+database superuser, so this works in a fresh shell:
 
 ```bash
-PGPASSWORD="$DB_PASSWORD" psql \
-  "postgresql://beacon@127.0.0.1:5432/beacon?sslmode=disable" \
+sudo -u postgres psql -d beacon \
   -c "select count(*) from information_schema.tables where table_schema='public';"
 ```
 
-You should see 20 application tables plus Drizzle's journal table.
+You should see `20`. Drizzle's journal table lives in the `drizzle` schema and
+is not part of that count. A failure here usually means `DATABASE_URL` in
+`.env.production` is still the example value, or `drizzle.config.ts` is not
+finding the file because the command did not run as `beacon`.
 
 > **Never use `npm run db:push` on a production database.** It is a development
 > convenience and can drop columns. Use `db:migrate`.
