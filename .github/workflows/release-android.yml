@@ -42,6 +42,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Decode signing keystore and optional Firebase config
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -54,30 +55,148 @@ jobs:
             exit 1
           fi
 
-          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/beacon-release.jks
-
-          printf '%s\n' \
-            "storeFile=../beacon-release.jks" \
-            "storePassword=${ANDROID_KEYSTORE_PASSWORD}" \
-            "keyAlias=${ANDROID_KEY_ALIAS}" \
-            "keyPassword=${ANDROID_KEY_PASSWORD}" > android/keystore.properties
-
-          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Optional Firebase google-services.json detected and staged."
-          else
-            echo "No ANDROID_GOOGLE_SERVICES_JSON secret configured; building without Firebase push."
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/beacon-release.jks; then
+            echo "::error::Failed to base64-decode ANDROID_KEYSTORE_BASE64."
+            exit 1
           fi
 
+          if ! keytool -list -keystore android/beacon-release.jks -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+            echo "::error::Keystore verification failed: check ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS."
+            exit 1
+          fi
+
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import sys
+
+          def prop_escape(value: str) -> str:
+              return value.replace("\\", "\\\\").replace("\r", "").replace("\n", "")
+
+          with open("android/keystore.properties", "w", encoding="utf-8") as fh:
+              fh.write("storeFile=../beacon-release.jks\n")
+              fh.write(f"storePassword={prop_escape(os.environ['ANDROID_KEYSTORE_PASSWORD'])}\n")
+              fh.write(f"keyAlias={prop_escape(os.environ['ANDROID_KEY_ALIAS'])}\n")
+              fh.write(f"keyPassword={prop_escape(os.environ['ANDROID_KEY_PASSWORD'])}\n")
+
+          raw_gs = os.environ.get("ANDROID_GOOGLE_SERVICES_JSON", "").lstrip("\ufeff").strip()
+          if not raw_gs:
+              print("No ANDROID_GOOGLE_SERVICES_JSON secret configured; building without Firebase push.")
+              sys.exit(0)
+
+          try:
+              parsed = json.loads(raw_gs)
+          except json.JSONDecodeError as exc:
+              print(f"::error::ANDROID_GOOGLE_SERVICES_JSON is not valid JSON ({exc.msg} at line {exc.lineno}).")
+              sys.exit(1)
+
+          clients = parsed.get("client") if isinstance(parsed, dict) else None
+          packages = []
+          if isinstance(clients, list):
+              for client in clients:
+                  pkg = (
+                      client.get("client_info", {})
+                      .get("android_client_info", {})
+                      .get("package_name")
+                      if isinstance(client, dict)
+                      else None
+                  )
+                  if pkg:
+                      packages.append(pkg)
+
+          if "dev.beacon.app" not in packages:
+              print(f"::error::ANDROID_GOOGLE_SERVICES_JSON is missing an Android client for 'dev.beacon.app' (found: {packages}).")
+              sys.exit(1)
+
+          with open("android/app/google-services.json", "w", encoding="utf-8") as fh:
+              json.dump(parsed, fh, indent=2)
+              fh.write("\n")
+          print("Optional Firebase google-services.json validated and staged.")
+          PYEOF
+
       - name: Test, lint, and build signed release APK
+        shell: bash
         working-directory: android
         env:
-          BASE_URL: ${{ vars.BEACON_BASE_URL || 'https://beacon.example.com' }}
+          RAW_BASE_URL: ${{ vars.BEACON_BASE_URL || 'https://beacon.example.com' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
         run: |
+          BASE_URL="$(python3 - <<'PYEOF'
+          import os
+          import re
+          import sys
+
+          raw = os.environ.get("RAW_BASE_URL", "").strip().strip('"').strip("'").rstrip("/")
+          if not raw:
+              raw = "https://beacon.example.com"
+          elif "://" not in raw:
+              raw = f"https://{raw}"
+
+          pattern = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?$")
+          if not pattern.match(raw):
+              print(f"::error::BEACON_BASE_URL must be an https:// origin (received invalid format).", file=sys.stderr)
+              sys.exit(1)
+
+          print(raw)
+          PYEOF
+          )"
+
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease \
+          set +e
+          ./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease \
             -PbeaconBaseUrl="$BASE_URL" \
-            --no-daemon
+            --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-release.log
+          GRADLE_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$GRADLE_EXIT" -ne 0 ]; then
+            python3 - <<'PYEOF'
+          import os
+
+          secrets = [
+              os.environ.get(k, "")
+              for k in (
+                  "ANDROID_KEYSTORE_BASE64",
+                  "ANDROID_KEYSTORE_PASSWORD",
+                  "ANDROID_KEY_ALIAS",
+                  "ANDROID_KEY_PASSWORD",
+                  "ANDROID_GOOGLE_SERVICES_JSON",
+              )
+          ]
+          secrets = [s for s in secrets if s and len(s) >= 3]
+
+          def scrub(line: str) -> str:
+              for sec in secrets:
+                  line = line.replace(sec, "[REDACTED]")
+              return line.rstrip("\r\n")
+
+          lines = []
+          with open("/tmp/gradle-release.log", encoding="utf-8", errors="replace") as fh:
+              all_lines = fh.readlines()
+
+          capture = False
+          for raw in all_lines:
+              if "FAILURE:" in raw or "* What went wrong:" in raw:
+                  capture = True
+              if capture:
+                  cleaned = scrub(raw)
+                  if cleaned:
+                      lines.append(cleaned)
+                  if "* Try:" in raw or len(lines) >= 16:
+                      break
+
+          if not lines:
+              lines = [scrub(l) for l in all_lines[-15:] if scrub(l)]
+
+          for line in lines[:16]:
+              print(f"::error::{line}")
+          PYEOF
+            exit "$GRADLE_EXIT"
+          fi
 
       - name: Verify APK signature and generate SHA-256 checksum
         run: |
@@ -97,7 +216,7 @@ jobs:
       - name: Clean up temporary secrets
         if: always()
         run: |
-          rm -f android/beacon-release.jks android/keystore.properties android/app/google-services.json
+          rm -f android/beacon-release.jks android/keystore.properties android/app/google-services.json /tmp/gradle-release.log
 
       - name: Publish GitHub Release assets
         env:
