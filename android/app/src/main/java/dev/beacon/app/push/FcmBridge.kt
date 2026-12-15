@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import dev.beacon.app.core.AppPreferences
 import dev.beacon.app.location.TrackingScheduler
@@ -16,13 +17,10 @@ import dev.beacon.app.location.TrackingScheduler
  * Firebase APIs so builds without Firebase never crash.
  */
 object FcmBridge {
-    fun hasBuildConfig(context: Context): Boolean {
-        val id = context.resources.getIdentifier(
-            "google_app_id",
-            "string",
-            context.packageName,
-        )
-        return id != 0
+    fun hasBuildConfig(context: Context): Boolean = try {
+        FirebaseOptions.fromResource(context) != null
+    } catch (_: Exception) {
+        false
     }
 
     fun isAvailable(context: Context): Boolean {

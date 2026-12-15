@@ -1,6 +1,5 @@
 package dev.beacon.app.location
 
-import android.view.Surface
 import kotlin.math.atan2
 import kotlin.math.hypot
 
@@ -15,6 +14,11 @@ import kotlin.math.hypot
  * while keeping flat tabletop use identical.
  */
 object CompassMath {
+    const val ROTATION_0 = 0
+    const val ROTATION_90 = 1
+    const val ROTATION_180 = 2
+    const val ROTATION_270 = 3
+
     fun trueNorthHeadingDegrees(
         rotationMatrix: FloatArray,
         displayRotation: Int,
@@ -22,9 +26,9 @@ object CompassMath {
     ): Float? {
         if (rotationMatrix.size < 9) return null
         val (tx, ty) = when (displayRotation) {
-            Surface.ROTATION_90 -> 1f to 0f
-            Surface.ROTATION_180 -> 0f to -1f
-            Surface.ROTATION_270 -> -1f to 0f
+            ROTATION_90 -> 1f to 0f
+            ROTATION_180 -> 0f to -1f
+            ROTATION_270 -> -1f to 0f
             else -> 0f to 1f
         }
 

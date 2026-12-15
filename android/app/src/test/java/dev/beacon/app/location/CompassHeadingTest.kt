@@ -1,6 +1,5 @@
 package dev.beacon.app.location
 
-import android.view.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -16,7 +15,7 @@ class CompassHeadingTest {
         )
         assertEquals(
             0f,
-            CompassMath.trueNorthHeadingDegrees(northFlat, Surface.ROTATION_0, 0f)!!,
+            CompassMath.trueNorthHeadingDegrees(northFlat, CompassMath.ROTATION_0, 0f)!!,
             0.1f,
         )
 
@@ -27,7 +26,7 @@ class CompassHeadingTest {
         )
         assertEquals(
             90f,
-            CompassMath.trueNorthHeadingDegrees(eastFlat, Surface.ROTATION_0, 0f)!!,
+            CompassMath.trueNorthHeadingDegrees(eastFlat, CompassMath.ROTATION_0, 0f)!!,
             0.1f,
         )
     }
@@ -42,7 +41,7 @@ class CompassHeadingTest {
             -1f, 0f, 0f,
             0f, 1f, 0f,
         )
-        val heading = CompassMath.trueNorthHeadingDegrees(uprightEast, Surface.ROTATION_0, 0f)
+        val heading = CompassMath.trueNorthHeadingDegrees(uprightEast, CompassMath.ROTATION_0, 0f)
         assertNotNull(heading)
         assertEquals(90f, heading!!, 0.1f)
     }
@@ -56,12 +55,12 @@ class CompassHeadingTest {
         )
         assertEquals(
             90f,
-            CompassMath.trueNorthHeadingDegrees(northFlat, Surface.ROTATION_90, 0f)!!,
+            CompassMath.trueNorthHeadingDegrees(northFlat, CompassMath.ROTATION_90, 0f)!!,
             0.1f,
         )
         assertEquals(
             270f,
-            CompassMath.trueNorthHeadingDegrees(northFlat, Surface.ROTATION_270, 0f)!!,
+            CompassMath.trueNorthHeadingDegrees(northFlat, CompassMath.ROTATION_270, 0f)!!,
             0.1f,
         )
     }
@@ -75,7 +74,7 @@ class CompassHeadingTest {
         )
         assertEquals(
             355f,
-            CompassMath.trueNorthHeadingDegrees(northFlat, Surface.ROTATION_0, -5f)!!,
+            CompassMath.trueNorthHeadingDegrees(northFlat, CompassMath.ROTATION_0, -5f)!!,
             0.1f,
         )
         assertEquals(355f, CompassMath.smoothHeading(350f, 10f, 0.25f), 0.01f)
@@ -84,6 +83,6 @@ class CompassHeadingTest {
 
     @Test
     fun malformedMatrixReturnsNull() {
-        assertNull(CompassMath.trueNorthHeadingDegrees(floatArrayOf(1f, 0f), Surface.ROTATION_0, 0f))
+        assertNull(CompassMath.trueNorthHeadingDegrees(floatArrayOf(1f, 0f), CompassMath.ROTATION_0, 0f))
     }
 }

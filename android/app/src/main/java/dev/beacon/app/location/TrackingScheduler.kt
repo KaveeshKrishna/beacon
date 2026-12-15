@@ -53,7 +53,7 @@ object TrackingScheduler {
             prefs.scheduledIntervalMinutes = -1
             try {
                 TrackingService.start(context)
-                cancelControl(context)
+                cancelControl(context, prefs)
             } catch (_: Exception) {
                 enqueuePeriodic(context, prefs, maxOf(interval, MIN_PERIODIC_MINUTES))
                 enqueueControl(context, prefs)
@@ -128,7 +128,7 @@ object TrackingScheduler {
         prefs.scheduledControlMinutes = minutes.toInt()
     }
 
-    private fun cancelControl(context: Context) {
+    private fun cancelControl(context: Context, prefs: AppPreferences) {
         WorkManager.getInstance(context).cancelUniqueWork(CONTROL_WORK)
         prefs.scheduledControlMinutes = -1
     }
@@ -175,7 +175,7 @@ object TrackingScheduler {
         work.cancelUniqueWork(INITIAL_WORK)
         work.cancelUniqueWork(URGENT_WORK)
         work.cancelUniqueWork(FENCE_CHECK_WORK)
-        cancelControl(context)
+        cancelControl(context, AppPreferences(context))
         GeofenceMonitor.clear(context)
         SignificantMotionWatcher.disarm(context.applicationContext)
         TrackingService.stop(context)

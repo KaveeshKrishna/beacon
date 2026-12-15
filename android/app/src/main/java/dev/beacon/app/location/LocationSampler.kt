@@ -49,7 +49,7 @@ class LocationSampler(
         val status = DeviceStatusReader.read(context)
         val lowBattery = !highAccuracy &&
             !prefs.lostMode &&
-            status.batteryLevel in 1..LOW_BATTERY_GPS_SKIP_PCT &&
+            (status.batteryLevel ?: 100) in 1..LOW_BATTERY_GPS_SKIP_PCT &&
             status.isCharging != true
 
         val providers = availableProviders(manager, highAccuracy, lowBattery)
@@ -74,10 +74,10 @@ class LocationSampler(
         } else {
             null
         }
-        val fusedGoodEnough = fused != null &&
+        if (fused != null &&
             fused.accuracy <= if (highAccuracy) HIGH_ACCURACY_M else LOW_POWER_TARGET_M
-        if (fusedGoodEnough) {
-            return toPoint(fused!!)
+        ) {
+            return toPoint(fused)
         }
 
         val fresh = if (providers.isEmpty()) {
