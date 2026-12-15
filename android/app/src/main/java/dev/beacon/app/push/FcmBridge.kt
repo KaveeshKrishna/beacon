@@ -37,9 +37,10 @@ object FcmBridge {
         if (prefs.pairing() == null || prefs.authRevoked) return
         if (!isAvailable(context)) return
 
+        val appContext = context.applicationContext
         try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context) ?: return
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext) ?: return
             }
             val messaging = FirebaseMessaging.getInstance()
             if (!messaging.isAutoInitEnabled) {
@@ -51,13 +52,27 @@ object FcmBridge {
                         val changed = prefs.fcmToken != token
                         prefs.fcmToken = token
                         if (changed || !prefs.fcmTokenSynced) {
-                            TrackingScheduler.syncSoon(context)
+                            TrackingScheduler.syncSoon(appContext)
                         }
                     }
                 }
             }
         } catch (_: Exception) {
             // Fall back silently to periodic control polling when FCM cannot init.
+        }
+    }
+
+    fun clearRegistration(context: Context) {
+        val appContext = context.applicationContext
+        if (!isAvailable(appContext)) return
+        try {
+            if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+                val messaging = FirebaseMessaging.getInstance()
+                messaging.isAutoInitEnabled = false
+                messaging.deleteToken()
+            }
+        } catch (_: Exception) {
+            // Ignore cleanup errors when Firebase is already reset.
         }
     }
 }

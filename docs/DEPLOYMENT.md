@@ -320,7 +320,7 @@ Use the direct (non-pooler) connection string for `pg_dump` when possible. Test 
 
 ### Encryption key
 
-`ENCRYPTION_KEY` is not stored in the database. If you lose it, TOTP secrets, SMS numbers, FCM tokens, and photos become unreadable. Keep at least two offline copies. Rotating it requires a migration that decrypts with the old key and re-encrypts with the new one; there is no built-in rotation command in `v0.1.9` (see [OPERATIONS.md](OPERATIONS.md#4-key-management)).
+`ENCRYPTION_KEY` is not stored in the database. If you lose it, TOTP secrets, SMS numbers, FCM tokens, and photos become unreadable. Keep at least two offline copies. Rotating it requires a migration that decrypts with the old key and re-encrypts with the new one; there is no built-in rotation command (see [OPERATIONS.md](OPERATIONS.md#4-key-management)).
 
 ### Application updates
 

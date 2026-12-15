@@ -21,6 +21,7 @@ import dev.beacon.app.location.TrackingScheduler
 import dev.beacon.app.media.AlarmPlayer
 import dev.beacon.app.network.ApiClient
 import dev.beacon.app.notifications.NotificationHelper
+import dev.beacon.app.push.FcmBridge
 import dev.beacon.app.security.DeviceAdmin
 import dev.beacon.app.sync.CommandHandler
 import dev.beacon.app.sync.SyncEngine
@@ -44,6 +45,7 @@ class BeaconApplication : Application() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val lastNetworkFlush = AtomicLong(0L)
     private val lastWifiCheck = AtomicLong(0L)
+    @Volatile
     private var lastWifiState: Boolean? = null
 
     override fun onCreate() {
@@ -149,6 +151,7 @@ class BeaconApplication : Application() {
             return
         }
         val now = System.currentTimeMillis()
+        lastNetworkFlush.set(now)
         val lastCheck = lastWifiCheck.get()
         if (now - lastCheck < WIFI_EDGE_GUARD_MS) return
         if (!lastWifiCheck.compareAndSet(lastCheck, now)) return
@@ -163,7 +166,7 @@ class BeaconApplication : Application() {
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val prefs = AppPreferences(appContext)
     val queue = QueueStore(appContext)
@@ -249,6 +252,7 @@ class AppContainer(context: Context) {
         AlarmPlayer.stop()
         TrackingScheduler.cancel(appContext)
         TrackingService.stop(appContext)
+        FcmBridge.clearRegistration(appContext)
         NotificationHelper.cancelAlarm(appContext)
         NotificationHelper.cancelPhoto(appContext)
         NotificationHelper.cancelRevoked(appContext)

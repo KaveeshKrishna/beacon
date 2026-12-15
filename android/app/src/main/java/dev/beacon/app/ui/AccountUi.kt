@@ -766,8 +766,10 @@ private fun DirectionView(
                 FindMyMap(
                     targetLatitude = location.latitude,
                     targetLongitude = location.longitude,
+                    targetAccuracyM = location.accuracyM,
                     originLatitude = myLat,
                     originLongitude = myLon,
+                    originAccuracyM = myAcc,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1272,9 +1274,8 @@ private fun rememberLiveOrigin(
     initialAccuracyM: Double?,
 ): OriginFix {
     val context = LocalContext.current
-    var origin by remember(initialLatitude, initialLongitude, initialAccuracyM) {
-        mutableStateOf(OriginFix(initialLatitude, initialLongitude, initialAccuracyM))
-    }
+    var liveOrigin by remember { mutableStateOf<OriginFix?>(null) }
+    val origin = liveOrigin ?: OriginFix(initialLatitude, initialLongitude, initialAccuracyM)
 
     LifecycleStartEffect(Unit) {
         val fine = ContextCompat.checkSelfPermission(
@@ -1301,7 +1302,7 @@ private fun rememberLiveOrigin(
                     } else if (now - lastGpsTime < 30_000L && lastGpsAcc <= 45f && acc > lastGpsAcc * 1.5f) {
                         return
                     }
-                    origin = OriginFix(
+                    liveOrigin = OriginFix(
                         latitude = location.latitude,
                         longitude = location.longitude,
                         accuracyM = acc.toDouble(),
@@ -1408,12 +1409,12 @@ private fun rememberCompassHeading(
                                 true
                             }
                             Sensor.TYPE_ACCELEROMETER -> {
-                                System.arraycopy(event.values, 0, gravity, 0, 3)
+                                lowPass(event.values, gravity, hasGravity)
                                 hasGravity = true
                                 hasMagnetic && SensorManager.getRotationMatrix(rotation, null, gravity, geomagnetic)
                             }
                             Sensor.TYPE_MAGNETIC_FIELD -> {
-                                System.arraycopy(event.values, 0, geomagnetic, 0, 3)
+                                lowPass(event.values, geomagnetic, hasMagnetic)
                                 hasMagnetic = true
                                 hasGravity && SensorManager.getRotationMatrix(rotation, null, gravity, geomagnetic)
                             }
@@ -1456,6 +1457,17 @@ private fun rememberCompassHeading(
     }
 
     return reading
+}
+
+private fun lowPass(input: FloatArray, output: FloatArray, initialized: Boolean) {
+    if (!initialized) {
+        System.arraycopy(input, 0, output, 0, minOf(input.size, output.size))
+        return
+    }
+    val alpha = 0.2f
+    for (i in 0 until minOf(input.size, output.size)) {
+        output[i] += alpha * (input[i] - output[i])
+    }
 }
 
 private fun openMaps(context: Context, device: LinkedDevice) {

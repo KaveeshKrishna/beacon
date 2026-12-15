@@ -2,6 +2,10 @@ import "server-only";
 
 import { createSign } from "node:crypto";
 
+import { eq } from "drizzle-orm";
+
+import { db } from "@/db";
+import { devices } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/logger";
@@ -90,8 +94,9 @@ export async function sendPushToDevice(input: {
     if (!accessToken) return false;
     const token = decryptSecret(input.fcmTokenEnc, `fcm:${input.deviceId}`);
 
+    const projectId = encodeURIComponent(env.FCM_PROJECT_ID);
     const response = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${env.FCM_PROJECT_ID}/messages:send`,
+      `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
       {
         method: "POST",
         headers: {
@@ -123,6 +128,14 @@ export async function sendPushToDevice(input: {
       logger.warn("push", "FCM send failed", {
         status: response.status,
       });
+      if (response.status === 404) {
+        // Clear permanently unregistered tokens so future sends don't waste calls.
+        await db()
+          .update(devices)
+          .set({ fcmTokenEnc: null, updatedAt: new Date() })
+          .where(eq(devices.id, input.deviceId))
+          .catch(() => {});
+      }
       return false;
     }
     return true;

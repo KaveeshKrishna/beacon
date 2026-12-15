@@ -57,7 +57,7 @@ class SimStateReceiver : BroadcastReceiver() {
 
         if (prefs.pairing() == null || prefs.authRevoked) return
 
-        TrackingScheduler.syncSoon(context)
+        TrackingScheduler.syncUrgent(context)
     }
 
     private fun isReady(value: String?): Boolean =

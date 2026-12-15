@@ -82,13 +82,16 @@ object NotificationHelper {
         context: Context,
         lostMode: Boolean,
         text: String? = null,
+        ownerMessage: String? = null,
+        ownerCallbackNumber: String? = null,
     ): Notification {
-        val content = text ?: if (lostMode) {
-            context.getString(R.string.notification_lost_text)
-        } else {
-            context.getString(R.string.notification_tracking_text)
+        val content = when {
+            lostMode && !ownerMessage.isNullOrBlank() -> ownerMessage
+            text != null -> text
+            lostMode -> context.getString(R.string.notification_lost_text)
+            else -> context.getString(R.string.notification_tracking_text)
         }
-        return base(
+        val builder = base(
             context = context,
             channel = if (lostMode) CHANNEL_LOST else CHANNEL_TRACKING,
             title = context.getString(
@@ -100,7 +103,18 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setCategory(if (lostMode) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openAppIntent(context))
-            .build()
+        if (lostMode) {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            if (!ownerCallbackNumber.isNullOrBlank()) {
+                builder.addAction(
+                    0,
+                    context.getString(R.string.notification_action_call_owner),
+                    dialOwnerIntent(context, ownerCallbackNumber),
+                )
+            }
+        }
+        return builder.build()
     }
 
     /**
@@ -111,6 +125,8 @@ object NotificationHelper {
         context: Context,
         lostMode: Boolean,
         fenceWatch: Boolean,
+        ownerMessage: String? = null,
+        ownerCallbackNumber: String? = null,
     ) {
         val text = when {
             lostMode -> context.getString(R.string.notification_lost_text)
@@ -120,7 +136,13 @@ object NotificationHelper {
         notify(
             context,
             ID_TRACKING,
-            trackingNotification(context, lostMode = lostMode, text = text),
+            trackingNotification(
+                context,
+                lostMode = lostMode,
+                text = text,
+                ownerMessage = ownerMessage,
+                ownerCallbackNumber = ownerCallbackNumber,
+            ),
         )
     }
 
@@ -234,6 +256,19 @@ object NotificationHelper {
         .setContentText(text)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+    private fun dialOwnerIntent(context: Context, callbackNumber: String): PendingIntent {
+        val intent = Intent(
+            Intent.ACTION_DIAL,
+            android.net.Uri.fromParts("tel", callbackNumber, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(
+            context,
+            43,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
     private fun openAppIntent(context: Context, photoRequest: Boolean = false): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {

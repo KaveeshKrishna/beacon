@@ -130,13 +130,13 @@ const faqs = [
   },
 ];
 
-export function LandingPage() {
+export function LandingPage({ allowSignups = true }: { allowSignups?: boolean }) {
   const github = process.env.NEXT_PUBLIC_GITHUB_URL;
   const apk = process.env.NEXT_PUBLIC_APK_URL;
 
   return (
     <div className="min-h-screen">
-      <SiteHeader />
+      <SiteHeader allowSignups={allowSignups} />
 
       <main id="main">
         {/* Hero */}
@@ -161,10 +161,17 @@ export function LandingPage() {
                 will not allow. No ad SDKs. No map bill. No mystery backend.
               </p>
               <div className="fade-up fade-up-3 mt-8 flex flex-wrap items-center gap-3">
-                <Link className={buttonClasses({ size: "lg" })} href="/signup">
-                  Create an account
-                  <ArrowRight className="size-4" />
-                </Link>
+                {allowSignups ? (
+                  <Link className={buttonClasses({ size: "lg" })} href="/signup">
+                    Create an account
+                    <ArrowRight className="size-4" />
+                  </Link>
+                ) : (
+                  <Link className={buttonClasses({ size: "lg" })} href="/login">
+                    Sign in
+                    <ArrowRight className="size-4" />
+                  </Link>
+                )}
                 <Link
                   className={buttonClasses({ variant: "secondary", size: "lg" })}
                   href="/security"
@@ -691,12 +698,17 @@ export function LandingPage() {
               history you want to keep. Bring your own infrastructure.
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Link className={buttonClasses({ size: "lg" })} href="/signup">
-                Create your account
-                <ArrowRight className="size-4" />
-              </Link>
+              {allowSignups ? (
+                <Link className={buttonClasses({ size: "lg" })} href="/signup">
+                  Create your account
+                  <ArrowRight className="size-4" />
+                </Link>
+              ) : null}
               <Link
-                className={buttonClasses({ variant: "secondary", size: "lg" })}
+                className={buttonClasses({
+                  variant: allowSignups ? "secondary" : "primary",
+                  size: "lg",
+                })}
                 href="/login"
               >
                 Sign in

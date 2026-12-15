@@ -23,6 +23,7 @@ export function DeviceMap({
   focus,
   selectedPoint = null,
   fitToken = 0,
+  rangeKey = "default",
   className,
   emptyLabel = "No location fix has been received yet.",
   interactive = true,
@@ -32,6 +33,7 @@ export function DeviceMap({
   focus?: { latitude: number; longitude: number } | null;
   selectedPoint?: MapPoint | null;
   fitToken?: number;
+  rangeKey?: string;
   className?: string;
   emptyLabel?: string;
   interactive?: boolean;
@@ -44,6 +46,7 @@ export function DeviceMap({
         focus={focus}
         interactive={interactive}
         points={points}
+        rangeKey={rangeKey}
         selectedPoint={selectedPoint}
       />
       {points.length === 0 && fences.length === 0 ? (

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { getEnv } from "@/lib/env";
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { SiteHeader } from "@/components/marketing/site-header";
 
@@ -18,9 +19,10 @@ export function ContentPage({
   sections?: Array<{ id: string; label: string }>;
   children: ReactNode;
 }) {
+  const allowSignups = getEnv().ALLOW_SIGNUPS;
   return (
     <div className="min-h-dvh bg-bg">
-      <SiteHeader />
+      <SiteHeader allowSignups={allowSignups} />
       <main id="main">
         <div className="border-b border-line bg-surface">
           <div className="container-page py-16 sm:py-20">

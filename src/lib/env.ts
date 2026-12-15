@@ -7,6 +7,21 @@ const boolFromString = z
   .default("true")
   .transform((value) => value === "true");
 
+function nonPlaceholderSecret(minLength: number, label: string) {
+  return z
+    .string()
+    .min(minLength)
+    .refine(
+      (value) => !/^(change[_-]?me|replace-with-)/i.test(value.trim()),
+      `${label} must be replaced with a generated random secret`,
+    );
+}
+
+const optionalPoolMax = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.coerce.number().int().min(1).max(50).optional(),
+);
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -36,8 +51,8 @@ const envSchema = z.object({
    * Optional explicit PostgreSQL pool ceiling. When unset, Beacon scales the
    * pool automatically based on container/host RAM and CPU cores.
    */
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).optional(),
-  AUTH_SECRET: z.string().min(32),
+  DATABASE_POOL_MAX: optionalPoolMax,
+  AUTH_SECRET: nonPlaceholderSecret(32, "AUTH_SECRET"),
   /**
    * Which proxy headers may be trusted for the client IP.
    *
@@ -58,16 +73,14 @@ const envSchema = z.object({
    *            (or `/app` when signed in) while keeping marketing code intact
    */
   SITE_MODE: z.enum(["public", "private"]).default("public"),
-  ENCRYPTION_KEY: z
-    .string()
-    .refine((value) => {
-      try {
-        return Buffer.from(value, "base64").length === 32;
-      } catch {
-        return false;
-      }
-    }, "ENCRYPTION_KEY must be a base64-encoded 32-byte key"),
-  CRON_SECRET: z.string().min(24).optional(),
+  ENCRYPTION_KEY: nonPlaceholderSecret(32, "ENCRYPTION_KEY").refine((value) => {
+    try {
+      return Buffer.from(value, "base64").length === 32;
+    } catch {
+      return false;
+    }
+  }, "ENCRYPTION_KEY must be a base64-encoded 32-byte key"),
+  CRON_SECRET: nonPlaceholderSecret(24, "CRON_SECRET").optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
   LOCATION_RETENTION_DAYS: z.coerce.number().int().min(7).max(730).default(90),
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(30).max(1095).default(365),

@@ -10,10 +10,11 @@ Beacon handles location history and device control. Security reports are taken s
 
 | Version | Supported |
 | --- | --- |
-| `0.1.x` | Security fixes, best effort |
+| `0.2.x` | Security fixes, best effort |
+| `0.1.x` | End of life — upgrade to `0.2.x` |
 | Older | Not supported |
 
-`v0.1.9` is a self-hosted beta. It has not been independently audited. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before relying on it for personal safety.
+`v0.2.1` is a self-hosted beta. It has not been independently audited. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before relying on it for personal safety.
 
 ---
 
@@ -109,8 +110,8 @@ Secrets live only in environment variables. No production credentials, keystores
 Use this before exposing an instance to the public internet. It is also linked from the pre-release checks in [docs/OPERATIONS.md](docs/OPERATIONS.md#before-every-release).
 
 - [ ] `APP_URL` is the final HTTPS origin, with no trailing slash.
-- [ ] `TRUSTED_PROXY` matches the deployment: `vercel` on Vercel, `forwarded` only behind a proxy that overwrites the peer address, otherwise `none`.
-- [ ] On a VPS, Node binds to `127.0.0.1`, PostgreSQL is not publicly reachable, and only 22/80/443 are open.
+- [ ] `TRUSTED_PROXY` matches the deployment: `vercel` on Vercel, `forwarded` only behind a reverse proxy that overwrites `X-Real-IP`/`X-Forwarded-For` and strips `Cf-Connecting-Ip`, `cloudflare` **only** when origin ports are firewalled/loopback-bound and all public traffic enters through Cloudflare Tunnel/CDN, otherwise `none`.
+- [ ] On a VPS, Beacon binds to `127.0.0.1` (`8089` Docker / `3000` bare-metal), PostgreSQL is not publicly reachable, and only the required ingress ports (`22` and, for Option A direct TLS, `80`/`443`) are open.
 - [ ] `AUTH_SECRET`, `ENCRYPTION_KEY`, and `CRON_SECRET` are independently generated and stored in a password manager.
 - [ ] `ENCRYPTION_KEY` decodes to exactly 32 bytes and has an offline backup.
 - [ ] `EMAIL_DEV_LOG=false` and `ALLOW_SIGNUPS` reflects your intent.
@@ -132,7 +133,7 @@ Use this before exposing an instance to the public internet. It is also linked f
 
 ## Known residual risks
 
-These are accepted for `v0.1.9` and documented rather than hidden:
+These are accepted for `v0.2.1` and documented rather than hidden:
 
 1. No independent audit or penetration test.
 2. No certificate pinning; a compromised system CA, or a rooted device with a modified trust store, can intercept Android traffic. User-installed CAs are not trusted.
@@ -143,7 +144,7 @@ These are accepted for `v0.1.9` and documented rather than hidden:
 7. Email is not end-to-end encrypted.
 8. SIM removal cannot be prevented, and factory reset removes protection.
 9. Vercel Hobby's cron is daily unless an external scheduler is added. A VPS uses the supplied 10-minute timer but the operator must keep it enabled and monitor it.
-10. FCM is not wired into the Android app, so command latency is bounded by polling.
+10. FCM push (`FcmBridge` / `BeaconMessagingService`) is optional and requires Firebase credentials (`google-services.json` + `FCM_*`); without it, command latency is bounded by `BeaconControlWorker` polling (30 min balanced / 60 min low). Wait times can also be delayed by Doze / OEM battery restrictions.
 11. The 10-failure account lockout can be abused to deny sign-in for 15 minutes. The IP limiter raises the cost, but a distributed attacker who knows an address can still trigger it.
 12. Device bearer tokens are long-lived credentials. Anyone who extracts one from a rooted device can act as that device until it is revoked.
 13. Relay, Resend, FCM, and the Android custom-scheme pairing link are trust boundaries. A compromised provider or a malicious `beacon://pair` link can observe or redirect the pairing attempt; the app always shows the server URL before pairing, but it cannot prove the QR code came from your instance.

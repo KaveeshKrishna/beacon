@@ -69,7 +69,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const sorted = [...valid].sort(
+    const dedupedById = new Map<string, (typeof valid)[number]>();
+    for (const point of valid) {
+      if (!dedupedById.has(point.id)) {
+        dedupedById.set(point.id, point);
+      }
+    }
+
+    const sorted = [...dedupedById.values()].sort(
       (a, b) =>
         new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime(),
     );
@@ -90,8 +97,10 @@ export async function POST(request: NextRequest) {
           headingDeg: point.headingDeg ?? null,
           batteryLevel: point.batteryLevel ?? null,
           isCharging: point.isCharging ?? null,
-          provider: (point.provider ?? "unknown").slice(0, 32),
-          networkType: point.networkType?.slice(0, 32) ?? null,
+          provider: stripControlCharacters(point.provider ?? "unknown", 32) || "unknown",
+          networkType: point.networkType
+            ? stripControlCharacters(point.networkType, 32) || null
+            : null,
           isMocked: point.isMocked ?? false,
           sequence: point.sequence ?? 0,
         })),
@@ -116,9 +125,17 @@ export async function POST(request: NextRequest) {
       }));
 
     const previousSimState = device.simState;
-    const nextSimState = input.simState
+    const cleanedSim = input.simState
       ? stripControlCharacters(input.simState, 32).toUpperCase()
-      : null;
+      : "";
+    const nextSimState = cleanedSim || null;
+    const simChanged = Boolean(nextSimState && nextSimState !== previousSimState);
+    const nextAppVersion = input.appVersion
+      ? stripControlCharacters(input.appVersion, 40)
+      : "";
+    const nextAndroidVersion = input.androidVersion
+      ? stripControlCharacters(input.androidVersion, 40)
+      : "";
 
     // A late or retried batch may be older than the last accepted fix. Contact
     // time always advances, but location-derived telemetry must not move
@@ -136,16 +153,15 @@ export async function POST(request: NextRequest) {
             lastLocationAt: latestRecordedAt,
             batteryLevel: latest.batteryLevel ?? device.batteryLevel,
             isCharging: latest.isCharging ?? device.isCharging,
-            networkType: latest.networkType ?? device.networkType,
+            networkType:
+              (latest.networkType
+                ? stripControlCharacters(latest.networkType, 32) || null
+                : null) ?? device.networkType,
           }
         : {}),
       ...(nextSimState ? { simState: nextSimState } : {}),
-      ...(input.appVersion
-        ? { appVersion: stripControlCharacters(input.appVersion, 40) }
-        : {}),
-      ...(input.androidVersion
-        ? { androidVersion: stripControlCharacters(input.androidVersion, 40) }
-        : {}),
+      ...(nextAppVersion ? { appVersion: nextAppVersion } : {}),
+      ...(nextAndroidVersion ? { androidVersion: nextAndroidVersion } : {}),
       ...(input.fcmToken
         ? { fcmTokenEnc: encryptSecret(input.fcmToken, `fcm:${device.id}`) }
         : {}),
@@ -172,14 +188,14 @@ export async function POST(request: NextRequest) {
       !device.lastSeenAt ||
       now - device.lastSeenAt.getTime() >= Math.max(5, offlineMinutes - 5) * 60_000;
 
-    if (newlyInsertedFixes.length > 0 || nextSimState || mightHaveOfflineAlert) {
+    if (newlyInsertedFixes.length > 0 || simChanged || mightHaveOfflineAlert) {
       after(async () => {
         try {
           if (mightHaveOfflineAlert) {
             await markDeviceAlertResolved(device.id);
           }
 
-          if (newlyInsertedFixes.length > 0 || nextSimState) {
+          if (newlyInsertedFixes.length > 0 || simChanged) {
             const userRows = await db()
               .select()
               .from(users)
@@ -206,7 +222,7 @@ export async function POST(request: NextRequest) {
               }
             }
 
-            if (nextSimState) {
+            if (simChanged && nextSimState) {
               await maybeSendSimChangeAlert({
                 user,
                 deviceId: device.id,

@@ -80,9 +80,11 @@ export function DeviceDetail({
   useEffect(() => {
     let cancelled = false;
     let first = true;
+    let inFlight = false;
 
     async function load() {
-      if (document.visibilityState === "hidden") return;
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
       const current = pointsRef.current;
       const since =
         !first && current.length > 0
@@ -112,10 +114,11 @@ export function DeviceDetail({
         } else {
           setPoints(data.points);
         }
+        first = false;
       } catch {
         // Polling failures are silent; the next tick retries.
       } finally {
-        first = false;
+        inFlight = false;
       }
     }
 
@@ -134,16 +137,21 @@ export function DeviceDetail({
   }, [initial.summary.id, range]);
 
   useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
     const deviceId = initial.summary.id;
     async function loadCommands() {
-      if (document.visibilityState === "hidden") return;
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
       try {
         const data = await apiFetch<{ commands: CommandDto[] }>(
           `/api/devices/${deviceId}/commands`,
         );
-        setCommands(data.commands);
+        if (!cancelled) setCommands(data.commands);
       } catch {
         // Keep the last known list.
+      } finally {
+        inFlight = false;
       }
     }
     function onVisible() {
@@ -152,6 +160,7 @@ export function DeviceDetail({
     const timer = window.setInterval(loadCommands, 25_000);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -159,30 +168,42 @@ export function DeviceDetail({
 
   const deviceId = initial.summary.id;
 
-  const loadPhotos = useCallback(async () => {
+  const fetchPhotos = useCallback(async () => {
     const data = await apiFetch<{ photos: DevicePhotoDto[] }>(
       `/api/devices/${deviceId}/photos`,
     );
-    setPhotos(data.photos);
-    setPhotosError(null);
+    return data.photos;
   }, [deviceId]);
+
+  const loadPhotos = useCallback(async () => {
+    const fetched = await fetchPhotos();
+    setPhotos(fetched);
+    setPhotosError(null);
+  }, [fetchPhotos]);
 
   useEffect(() => {
     if (tab !== "photos") return;
     let cancelled = false;
     let first = true;
+    let inFlight = false;
 
     async function load() {
-      if (!first && document.visibilityState === "hidden") return;
+      if (inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
       if (first) setPhotosLoading(true);
       try {
-        await loadPhotos();
+        const fetched = await fetchPhotos();
+        if (!cancelled) {
+          setPhotos(fetched);
+          setPhotosError(null);
+          first = false;
+        }
       } catch (caught) {
         if (!cancelled) setPhotosError(errorMessage(caught));
       } finally {
+        inFlight = false;
         if (!cancelled) {
           setPhotosLoading(false);
-          first = false;
         }
       }
     }
@@ -199,12 +220,12 @@ export function DeviceDetail({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [tab, loadPhotos]);
+  }, [tab, fetchPhotos]);
 
   async function sendCommand(
     type: CommandType,
     extra?: { message?: string; contactNumber?: string },
-  ) {
+  ): Promise<boolean> {
     setSending(type);
     try {
       const body: Record<string, string> = { type };
@@ -243,12 +264,14 @@ export function DeviceDetail({
               : "The command is stored until the device reconnects.",
         tone: "success",
       });
+      return true;
     } catch (caught) {
       push({
         title: "Command could not be queued",
         description: errorMessage(caught),
         tone: "danger",
       });
+      return false;
     } finally {
       setSending(null);
     }
@@ -364,7 +387,9 @@ export function DeviceDetail({
           sending={sending}
           timezone={timezone}
           onRefresh={loadPhotos}
-          onSendCommand={sendCommand}
+          onSendCommand={async (type) => {
+            await sendCommand(type);
+          }}
         />
       ) : null}
 

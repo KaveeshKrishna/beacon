@@ -19,6 +19,7 @@
     <string name="notification_action_stop">Stop</string>
     <string name="notification_action_open">Open</string>
     <string name="notification_action_silence">Silence alarm</string>
+    <string name="notification_action_call_owner">Call owner</string>
     <string name="notification_action_photo">Take photo</string>
 
     <string name="channel_alarm_name">Alarm</string>

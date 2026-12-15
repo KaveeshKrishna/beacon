@@ -1,10 +1,12 @@
 # Option A: Direct TLS via Caddy on public ports 80/443 (set TRUSTED_PROXY=forwarded)
 # Replace beacon.example.com with your domain and point port 8089 (Docker) or
-# 3000 (bare-metal Node) at the running app.
+# 3000 (bare-metal Node) at the running app. Strips client-supplied
+# Cf-Connecting-Ip so callers cannot forge client IPs if TRUSTED_PROXY shifts.
 beacon.example.com {
 	encode zstd gzip
 
 	reverse_proxy 127.0.0.1:8089 {
+		header_up -Cf-Connecting-Ip
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
@@ -12,11 +14,13 @@ beacon.example.com {
 	}
 }
 
-# Option B: Behind Cloudflare Tunnel (`cloudflared` -> http://localhost:80)
-# Use an `http://` site block and set TRUSTED_PROXY=cloudflare in `.env` so
-# Beacon reads Cloudflare's verified `CF-Connecting-IP` header cleanly:
+# Option B: Behind Cloudflare Tunnel (`cloudflared` -> http://127.0.0.1:80)
+# Use an `http://` site block bound to loopback (or firewall ports 80/443)
+# and set TRUSTED_PROXY=cloudflare in `.env` so Beacon reads Cloudflare's
+# verified `CF-Connecting-IP` header without exposing origin port 80 directly:
 #
 # http://beacon.example.com {
+# 	bind 127.0.0.1
 # 	encode zstd gzip
 # 	reverse_proxy 127.0.0.1:8089 {
 # 		header_up X-Real-IP {http.request.header.Cf-Connecting-Ip}

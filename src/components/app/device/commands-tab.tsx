@@ -33,7 +33,7 @@ export function CommandsTab({
   onSendCommand: (
     type: CommandType,
     extra?: { message?: string; contactNumber?: string },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }) {
   const [refreshing, setRefreshing] = useState(false);
 
@@ -138,6 +138,11 @@ export function CommandsTab({
                       {command.message ? (
                         <p className="mt-1 max-w-[240px] text-[10.5px] leading-4 text-muted">
                           “{truncate(command.message, 90)}”
+                        </p>
+                      ) : null}
+                      {command.contactNumber ? (
+                        <p className="mono mt-0.5 text-[9.5px] text-faint">
+                          Callback: {truncate(command.contactNumber, 24)}
                         </p>
                       ) : null}
                     </td>

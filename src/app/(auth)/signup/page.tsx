@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { SignupForm } from "@/components/auth/signup-form";
 import { buttonClasses } from "@/components/ui/button";
 import { getOptionalUser } from "@/lib/auth/guards";
+import { isFullyAuthenticated } from "@/lib/auth/session";
 import { getEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,8 @@ export const metadata: Metadata = { title: "Create account" };
 
 export default async function SignupPage() {
   const user = await getOptionalUser();
-  if (user) redirect("/app");
+  if (user && isFullyAuthenticated(user)) redirect("/app");
+  if (user?.user.mfaEnrollmentRequired) redirect("/mfa/setup");
 
   const env = getEnv();
   if (!env.ALLOW_SIGNUPS) {

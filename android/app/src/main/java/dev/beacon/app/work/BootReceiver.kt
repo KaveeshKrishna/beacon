@@ -4,8 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.beacon.app.core.AppPreferences
+import dev.beacon.app.location.GeofenceMonitor
 import dev.beacon.app.location.TrackingScheduler
-import dev.beacon.app.tracking.TrackingService
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -16,15 +16,11 @@ class BootReceiver : BroadcastReceiver() {
         }
         val prefs = AppPreferences(context)
         if (prefs.pairing() == null || prefs.authRevoked) return
-        TrackingScheduler.scheduleFromPreferences(context, prefs)
-        TrackingScheduler.syncSoon(context)
-        if (prefs.lostMode) {
-            try {
-                TrackingService.start(context)
-            } catch (_: Exception) {
-                // Android may refuse a foreground service start from boot on
-                // newer releases. The periodic worker remains the fallback.
-            }
-        }
+        GeofenceMonitor.resetCache(context)
+        // Android 15+ forbids starting foreground location services directly
+        // from BOOT_COMPLETED; scheduleFromPreferences(fromBoot = true) keeps
+        // WorkManager + geofences + urgent expedited sync active instead.
+        TrackingScheduler.scheduleFromPreferences(context, prefs, fromBoot = true)
+        TrackingScheduler.syncUrgent(context)
     }
 }

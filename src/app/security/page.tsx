@@ -12,6 +12,9 @@ import {
 } from "lucide-react";
 
 import { ContentPage, ContentSection } from "@/components/marketing/content-page";
+import { getEnv } from "@/lib/env";
+
+export const dynamic = "force-dynamic";
 import { buttonClasses } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -65,10 +68,10 @@ const controls = [
 ];
 
 export default function SecurityPage() {
-  const contact =
-    process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "security@example.com";
-  const operator =
-    process.env.NEXT_PUBLIC_OPERATOR_NAME ?? "Beacon Project";
+  const env = getEnv();
+  const contact = env.NEXT_PUBLIC_CONTACT_EMAIL;
+  const operator = env.NEXT_PUBLIC_OPERATOR_NAME;
+  const allowSignups = env.ALLOW_SIGNUPS;
 
   return (
     <ContentPage
@@ -216,8 +219,11 @@ export default function SecurityPage() {
       </ContentSection>
 
       <div className="mt-12 flex flex-wrap gap-2 border-t border-line pt-8">
-        <Link className={buttonClasses({ size: "md" })} href="/signup">
-          Create an account
+        <Link
+          className={buttonClasses({ size: "md" })}
+          href={allowSignups ? "/signup" : "/login"}
+        >
+          {allowSignups ? "Create an account" : "Sign in"}
         </Link>
         <Link
           className={buttonClasses({ variant: "secondary", size: "md" })}

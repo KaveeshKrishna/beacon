@@ -37,11 +37,11 @@ class BeaconMessagingService : FirebaseMessagingService() {
             }
         }
         if (outcome == null || outcome is SyncEngine.Outcome.Retry) {
-            TrackingScheduler.syncSoon(applicationContext)
+            TrackingScheduler.syncUrgent(applicationContext)
         }
     }
 
     private companion object {
-        const val COMMAND_SYNC_TIMEOUT_MS = 15_000L
+        const val COMMAND_SYNC_TIMEOUT_MS = 18_000L
     }
 }

@@ -51,13 +51,6 @@ async function claimAlert(
   return updated.length > 0;
 }
 
-export async function clearOfflineAlert(deviceId: string): Promise<void> {
-  await db()
-    .update(deviceAlertState)
-    .set({ offlineAt: null, updatedAt: new Date() })
-    .where(eq(deviceAlertState.deviceId, deviceId));
-}
-
 function dashboardUrl(deviceId: string): string {
   return `${getEnv().APP_URL.replace(/\/$/, "")}/app/devices/${deviceId}`;
 }
@@ -71,30 +64,6 @@ export type GeofenceEvaluationFix = {
 };
 
 const MAX_LIVE_GEOFENCE_EMAIL_AGE_MS = 24 * 3_600_000;
-
-export async function evaluateGeofences(input: {
-  deviceId: string;
-  deviceName: string;
-  latitude: number;
-  longitude: number;
-  accuracyM: number;
-  recordedAt: Date;
-  locationId: number | null;
-}): Promise<void> {
-  return evaluateGeofenceBatch({
-    deviceId: input.deviceId,
-    deviceName: input.deviceName,
-    fixes: [
-      {
-        latitude: input.latitude,
-        longitude: input.longitude,
-        accuracyM: input.accuracyM,
-        recordedAt: input.recordedAt,
-        locationId: input.locationId,
-      },
-    ],
-  });
-}
 
 /**
  * Evaluates a chronological list of newly inserted fixes against all fences

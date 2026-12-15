@@ -98,9 +98,7 @@ sudo ufw enable
 sudo ufw status
 ```
 
-Do **not** open 3000 or 5432. The app binds to `127.0.0.1:3000` and PostgreSQL
-listens only on loopback. If your cloud provider has a separate firewall, open
-only 22/80/443 there as well.
+Do **not** open `3000`, `8089`, or `5432`. The app binds to `127.0.0.1` (`8089` in Docker or `3000` bare-metal) and PostgreSQL listens only on loopback. If you use Cloudflare Tunnel (`Option B` in `deploy/Caddyfile`) instead of direct public TLS, close `80/tcp` and `443/tcp` as well and bind Caddy Option B to `127.0.0.1`.
 
 ### Optional swap for a 1 GB host
 
@@ -280,15 +278,13 @@ Docker Compose deployment (recommended for low-spec VPS hosts or keeping Neon DB
 docker compose up -d --build
 ```
 
-`deploy/auto-tune.sh` reads `/proc/meminfo` and `nproc` and writes `compose.override.yml` with conservative memory, swap, CPU, and Node heap limits matched to your machine.
+`deploy/auto-tune.sh` reads `/proc/meminfo` and `nproc` and writes `compose.override.yml` with conservative memory, swap, CPU, and Node heap limits matched to your machine. If you run PostgreSQL on the same VPS host alongside Docker (`compose.yml` uses a bridge network), point Docker's `DATABASE_URL` at the host bridge/gateway (`host.docker.internal` with `extra_hosts`) or switch to `postgres` on Docker rather than `127.0.0.1`.
 
 Keep `ALLOW_SIGNUPS=true` for now. You will close it after creating your
 account.
 
-The example `NEXT_PUBLIC_APK_URL` points at
-`https://beacon.example.com/downloads/beacon.apk`. That file does not exist
-until you complete [§11](#11-android-apk-and-in-app-updates); either copy the
-APK there or change the URL to the GitHub release asset before building.
+In `deploy/beacon.env.example`, `NEXT_PUBLIC_APK_URL` points at
+`https://github.com/OWNER/beacon/releases/latest/download/beacon.apk` (replace `OWNER` with your GitHub username or fork). If you prefer hosting the APK locally under `/downloads/beacon.apk` instead of GitHub Releases, complete [§11 Option B](#11-android-apk-and-in-app-updates) before building.
 
 > **Build-time values:** every `NEXT_PUBLIC_*` value is inlined during
 > `npm run build`. Changing one later requires a rebuild, not just a restart.
@@ -373,7 +369,7 @@ Install the site configuration:
 
 ```bash
 sudo cp /opt/beacon/deploy/Caddyfile /etc/caddy/Caddyfile
-sudo nano /etc/caddy/Caddyfile      # replace beacon.example.com
+sudo nano /etc/caddy/Caddyfile      # replace beacon.example.com; change 8089 -> 3000 if using bare-metal Node
 sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl restart caddy
 sudo systemctl status caddy --no-pager
@@ -419,6 +415,8 @@ Offline alerts are only timely if this runs frequently.
 sudo cp /opt/beacon/deploy/beacon-maintenance.sh /usr/local/bin/beacon-maintenance
 sudo chmod 755 /usr/local/bin/beacon-maintenance
 sudo cp /opt/beacon/deploy/beacon-maintenance.service /etc/systemd/system/
+# For Docker Compose installs (port 8089) or paths outside /opt/beacon, uncomment
+# and adjust BEACON_ENV_FILE and BEACON_INTERNAL_URL in /etc/systemd/system/beacon-maintenance.service.
 sudo cp /opt/beacon/deploy/beacon-maintenance.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now beacon-maintenance.timer
@@ -473,9 +471,11 @@ sudo -u postgres createdb -O beacon beacon_restore
 
 # Run pg_restore as root so it can read the 0700 backup file, but connect as
 # the beacon role so the restored tables stay owned by the application user.
-sudo sh -c '. /opt/beacon/.env
+# Extract DATABASE_URL safely with `awk` rather than `. .env` in case other
+# lines contain unquoted spaces.
+sudo sh -c 'DB_URL=$(awk -F= "/^DATABASE_URL=/{v=\$0; sub(/^[^=]*=/,\"\",v); gsub(/^[\"\047]|[\"\047]\$/,\"\",v); print v; exit}" /opt/beacon/.env)
   pg_restore --no-owner \
-    --dbname="${DATABASE_URL%/*}/beacon_restore?sslmode=disable" \
+    --dbname="${DB_URL%/*}/beacon_restore?sslmode=disable" \
     /var/backups/beacon/beacon-YYYYMMDDTHHMMSSZ.dump'
 
 sudo -u postgres psql -d beacon_restore -c 'select count(*) from users;'
@@ -487,8 +487,8 @@ signed in and fetched a photo:
 
 ```bash
 sudo systemctl stop beacon
-sudo sh -c '. /opt/beacon/.env
-  pg_restore --clean --if-exists --no-owner --dbname="$DATABASE_URL" \
+sudo sh -c 'DB_URL=$(awk -F= "/^DATABASE_URL=/{v=\$0; sub(/^[^=]*=/,\"\",v); gsub(/^[\"\047]|[\"\047]\$/,\"\",v); print v; exit}" /opt/beacon/.env)
+  pg_restore --clean --if-exists --no-owner --dbname="$DB_URL" \
     /var/backups/beacon/beacon-YYYYMMDDTHHMMSSZ.dump'
 sudo systemctl start beacon
 ```
@@ -573,7 +573,7 @@ NEXT_PUBLIC_APK_URL=https://github.com/KaveeshKrishna/beacon/releases/latest/dow
 BEACON_ANDROID_UPDATE_MANIFEST_URL=https://api.github.com/repos/KaveeshKrishna/beacon/releases/latest
 ```
 
-To automate signed APK releases cleanly via GitHub Actions instead of building locally on your workstation or VPS, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (and optional `ANDROID_GOOGLE_SERVICES_JSON` for FCM) in your repository Secrets — pushes to tags like `v0.2.0` automatically test, lint, sign, checksum, and publish `beacon.apk` + `beacon.apk.sha256` via `.github/workflows/release-android.yml`.
+To automate signed APK releases cleanly via GitHub Actions instead of building locally on your workstation or VPS, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (and optional `ANDROID_GOOGLE_SERVICES_JSON` for FCM) in **Repository Secrets**, plus `BEACON_BASE_URL` (for example `https://beacon.example.com`) in **Repository Variables** — pushes to tags like `v0.2.1` automatically test, lint, sign, checksum, and publish `beacon.apk` + `beacon.apk.sha256` via `.github/workflows/release-android.yml`.
 
 Then rebuild, because `NEXT_PUBLIC_APK_URL` is a build-time value:
 
@@ -599,7 +599,7 @@ Set:
 
 ```dotenv
 NEXT_PUBLIC_APK_URL=https://beacon.example.com/downloads/beacon.apk
-BEACON_ANDROID_VERSION=0.2.0
+BEACON_ANDROID_VERSION=0.2.1
 BEACON_ANDROID_APK_URL=https://beacon.example.com/downloads/beacon.apk
 BEACON_ANDROID_APK_SHA256=<the 64-character sha256 output>
 ```
@@ -770,8 +770,8 @@ sudo -u postgres createdb -O beacon beacon
 # Connect as the beacon role, not postgres, so restored objects are owned by
 # the application user. Run the command as root so it can read a dump stored
 # under /root or another restricted directory.
-sudo sh -c '. /opt/beacon/.env
-  pg_restore --no-owner --dbname="$DATABASE_URL" /path/to/beacon-neon.dump'
+sudo sh -c 'DB_URL=$(awk -F= "/^DATABASE_URL=/{v=\$0; sub(/^[^=]*=/,\"\",v); gsub(/^[\"\047]|[\"\047]\$/,\"\",v); print v; exit}" /opt/beacon/.env)
+  pg_restore --no-owner --dbname="$DB_URL" /path/to/beacon-neon.dump'
 ```
 
 If you already ran migrations into `beacon`, drop and recreate it before the

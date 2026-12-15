@@ -127,7 +127,7 @@ In `v0.2.0+`, Beacon registers an encrypted FCM token when `google-services.json
 - The compass uses the platform rotation-vector and magnetometer. Metal, magnets, car dashboards, and indoor spaces can distort the heading. A phone without a magnetometer falls back to true north.
 - The other device must have uploaded a fix. A phone that has never checked in, or whose queue is still offline, shows no direction.
 - Mocked locations are flagged but cannot be proved false. A modified client can make the arrow point anywhere.
-- The app does not use Play services, so it cannot draw an indoor map or use Google's fused orientation. **Open in Maps** is the right tool for the final approach.
+- When `play-services-location` is available at runtime, `FusedLocationProviderClient` and `GeofencingClient` assist accuracy and geofence wake-ups; on de-Googled devices without Play Services, Beacon falls back to platform `LocationManager` + `Sensor.TYPE_SIGNIFICANT_MOTION`. Neither path draws proprietary indoor floor plans or queries third-party routing APIs (to avoid sending coordinates off-server); **Open in Maps** hands navigation off to an external maps app for the final approach.
 
 ---
 
@@ -150,7 +150,7 @@ In `v0.2.0+`, Beacon registers an encrypted FCM token when `google-services.json
 - Android 8.0+ only. iOS and Windows clients do not exist yet.
 - The web dashboard is responsive and installable as a PWA, but it is not a substitute for the Android app: a browser cannot provide continuous background location.
 - The Android UI is English-only and has not had a formal accessibility audit.
-- Android unit tests cover version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine, check-in interval arithmetic, and PKCE verification; there is no instrumentation suite. CI builds the debug APK; it does not run on a device.
+- Android unit tests cover version comparison, geofence distance/bearing and circle geometry, the shared geofence state machine, 3D tilt-compensated compass rotation math, location cache age limits and battery/GPS selection predicates, check-in interval arithmetic, and PKCE verification; there is no instrumentation suite. CI runs `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintRelease`, and tag releases run `:app:testReleaseUnitTest`, `:app:lintRelease`, and `:app:assembleRelease`.
 - The app has been exercised on an API 36 emulator. It has not been tested on a physical handset, across OEM skins, or through a full battery cycle.
 
 ---

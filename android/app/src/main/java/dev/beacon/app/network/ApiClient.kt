@@ -271,6 +271,7 @@ class ApiClient {
                     skipped = data.optInt("skipped"),
                     commands = data.optJSONArray("commands").toCommands(),
                     config = data.getJSONObject("config").toConfig(),
+                    failover = result.failover,
                 )
             }
         }
@@ -302,6 +303,7 @@ class ApiClient {
                 HeartbeatResponse(
                     commands = data.optJSONArray("commands").toCommands(),
                     config = data.getJSONObject("config").toConfig(),
+                    failover = result.failover,
                 )
             }
         }
@@ -317,6 +319,7 @@ class ApiClient {
                 HeartbeatResponse(
                     commands = data.optJSONArray("commands").toCommands(),
                     config = data.getJSONObject("config").toConfig(),
+                    failover = result.failover,
                 )
             }
         }
@@ -451,8 +454,9 @@ class ApiClient {
                 readLimited(reader, MAX_RESPONSE_CHARS)
             }.orEmpty()
             val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()
+            val isFailover = connection.getHeaderField("X-Beacon-Failover") == "neon-edge"
             if (status in 200..299) {
-                RawResult.Success(status, text, retryAfter)
+                RawResult.Success(status, text, retryAfter, isFailover)
             } else {
                 val message = try {
                     JSONObject(text)
@@ -705,6 +709,7 @@ class ApiClient {
             val status: Int,
             val body: String,
             val retryAfterSec: Long?,
+            val failover: Boolean = false,
         ) : RawResult
 
         data class Failure(

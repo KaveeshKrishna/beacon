@@ -34,11 +34,13 @@ data class SyncResponse(
     val skipped: Int,
     val commands: List<DeviceCommand>,
     val config: DeviceConfig,
+    val failover: Boolean = false,
 )
 
 data class HeartbeatResponse(
     val commands: List<DeviceCommand>,
     val config: DeviceConfig,
+    val failover: Boolean = false,
 )
 
 data class PhotoUploadResponse(

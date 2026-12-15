@@ -6,20 +6,16 @@ loss makes your origin temporarily unreachable.
 
 Deploying this lightweight Worker on `<your-domain>/api/device/*` solves that:
 
-1. **Normal operation:** Every request proxies straight to your home VPS with
-   no behavior change (geofence alerts, low-battery emails, photo uploads, and
-   dashboard actions all run on your VPS).
-2. **During a home outage (HTTP 502/503/52x or timeout):** The Worker falls
-   back directly to Neon DB via HTTP (`@neondatabase/serverless`) for:
-   - `POST /api/device/locations` — persists location batches into `locations`
-   - `POST /api/device/heartbeat` — updates `devices.last_seen_at` & telemetry
-   - `GET /api/device/commands` — delivers pending dashboard commands
-   - `POST /api/device/commands/ack` — marks delivered commands acknowledged
+1. **Normal operation:**
+   - Failover routes (`POST /api/device/locations`, `POST /api/device/heartbeat`, `GET /api/device/commands`, `POST /api/device/commands/ack`) proxy to your home VPS with a `6.5 s` timeout and fail over only on origin timeouts / `502..530` outages.
+   - All other `/api/device/*` routes (`/pair`, `/photos`, `/geofences`, `/unpair`, `/reconnect/*`) stream straight through untouched so photo uploads and pairing requests are never buffered or cut short.
+2. **During a home outage (HTTP 502/503/52x or timeout):** The Worker falls back directly to Neon DB via HTTP (`@neondatabase/serverless`) using standard `{ ok: true, data }` / `{ ok: false, error }` envelopes for:
+   - `POST /api/device/locations` — persists location batches into `locations`, evaluates shared geofence state (inserting `geofence_events` with `notified_at = NULL` so the VPS maintenance job dispatches emails once connectivity returns), and clears resolved offline alerts
+   - `POST /api/device/heartbeat` — updates `devices.last_seen_at`, telemetry, and resolves offline alerts
+   - `GET /api/device/commands` — delivers pending dashboard commands in creation order
+   - `POST /api/device/commands/ack` — marks delivered commands completed/failed/unsupported and returns runtime config cleanly without dropping queued commands
 
-This keeps **all paired devices (including existing `v0.1.9` APKs)** reporting
-live locations into Neon DB while your home server is offline. You do **not**
-need to store `ENCRYPTION_KEY` in Cloudflare; secrets like SMS numbers, TOTP, and
-photos remain isolated to your home VPS.
+This keeps `v0.2.0+` paired devices reporting live locations and geofence crossings into Neon DB while your home server is offline. You do **not** need to store `ENCRYPTION_KEY` in Cloudflare (`v0.2.0+` preserves its local `fallbackSmsNumber` when omitted during failover; older `v0.1.9` clients clear `fallbackSmsNumber` on failover responses without `fallbackSmsProvided`). Secrets like TOTP, SMS numbers, and encrypted photos remain isolated to your home VPS.
 
 ## Free-tier setup
 

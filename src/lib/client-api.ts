@@ -70,7 +70,20 @@ export async function apiFetch<T>(
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiClientError) return error.message;
+  if (error instanceof ApiClientError) {
+    if (Array.isArray(error.details)) {
+      const first = error.details[0];
+      if (
+        first &&
+        typeof first === "object" &&
+        "message" in first &&
+        typeof (first as { message?: unknown }).message === "string"
+      ) {
+        return (first as { message: string }).message;
+      }
+    }
+    return error.message;
+  }
   if (error instanceof Error) return error.message;
   return "Something went wrong. Try again.";
 }

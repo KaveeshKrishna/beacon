@@ -1696,8 +1696,10 @@ private fun LostScreen(
             BeaconButton(
                 text = "Call owner ($callback)",
                 onClick = {
-                    val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$callback"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val dial = Intent(
+                        Intent.ACTION_DIAL,
+                        Uri.fromParts("tel", callback, null),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { lostContext.startActivity(dial) }
                 },
                 modifier = Modifier.fillMaxWidth(),

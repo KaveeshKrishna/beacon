@@ -24,7 +24,13 @@ function resolveDriver(env: Env): "neon" | "postgres" {
   // Everything else (a local PostgreSQL, a managed Postgres, PgBouncer) uses
   // the standard wire protocol. Neon also accepts that protocol, so an
   // explicit DATABASE_DRIVER always wins.
-  return env.DATABASE_URL.includes(".neon.tech") ? "neon" : "postgres";
+  try {
+    return new URL(env.DATABASE_URL).hostname.endsWith(".neon.tech")
+      ? "neon"
+      : "postgres";
+  } catch {
+    return "postgres";
+  }
 }
 
 function createDb(): Db {

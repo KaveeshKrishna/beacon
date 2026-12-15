@@ -43,73 +43,90 @@ export async function POST(request: NextRequest) {
 
     const input = await parseJson(request, heartbeatSchema);
     const previousSimState = device.simState;
-    const nextSimState = input.simState
+    const cleanedSim = input.simState
       ? stripControlCharacters(input.simState, 32).toUpperCase()
-      : null;
+      : "";
+    const nextSimState = cleanedSim || null;
+    const simChanged = Boolean(nextSimState && nextSimState !== previousSimState);
+    const nextNetworkType = input.networkType
+      ? stripControlCharacters(input.networkType, 32)
+      : "";
+    const nextAppVersion = input.appVersion
+      ? stripControlCharacters(input.appVersion, 40)
+      : "";
+    const nextAndroidVersion = input.androidVersion
+      ? stripControlCharacters(input.androidVersion, 40)
+      : "";
+    const now = Date.now();
 
-    await db()
-      .update(devices)
-      .set({
-        lastSeenAt: new Date(),
+    const [, pending, config] = await Promise.all([
+      db()
+        .update(devices)
+        .set({
+          lastSeenAt: new Date(now),
+          batteryLevel: input.batteryLevel ?? device.batteryLevel,
+          isCharging: input.isCharging ?? device.isCharging,
+          networkType: nextNetworkType || device.networkType,
+          simState: nextSimState ?? device.simState,
+          appVersion: nextAppVersion || device.appVersion,
+          androidVersion: nextAndroidVersion || device.androidVersion,
+          ...(input.fcmToken
+            ? {
+                fcmTokenEnc: encryptSecret(
+                  input.fcmToken,
+                  `fcm:${device.id}`,
+                ),
+              }
+            : {}),
+          updatedAt: new Date(now),
+        })
+        .where(eq(devices.id, device.id)),
+      claimPendingCommands(device.id),
+      deviceRuntimeConfig({
+        ...device,
+        simState: nextSimState ?? device.simState,
         batteryLevel: input.batteryLevel ?? device.batteryLevel,
         isCharging: input.isCharging ?? device.isCharging,
-        networkType: input.networkType
-          ? stripControlCharacters(input.networkType, 32)
-          : device.networkType,
-        simState: nextSimState ?? device.simState,
-        appVersion: input.appVersion
-          ? stripControlCharacters(input.appVersion, 40)
-          : device.appVersion,
-        androidVersion: input.androidVersion
-          ? stripControlCharacters(input.androidVersion, 40)
-          : device.androidVersion,
-        ...(input.fcmToken
-          ? {
-              fcmTokenEnc: encryptSecret(
-                input.fcmToken,
-                `fcm:${device.id}`,
-              ),
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(devices.id, device.id));
+      }),
+    ]);
 
-    await markDeviceAlertResolved(device.id);
+    const offlineMinutes = device.config?.offlineAlertMinutes ?? 45;
+    const mightHaveOfflineAlert =
+      !device.lastSeenAt ||
+      now - device.lastSeenAt.getTime() >= Math.max(5, offlineMinutes - 5) * 60_000;
 
-    const userRows = await db()
-      .select()
-      .from(users)
-      .where(eq(users.id, device.userId))
-      .limit(1);
-    const user = userRows[0];
-
-    if (user && nextSimState) {
+    if (mightHaveOfflineAlert || simChanged) {
       after(async () => {
         try {
-          await maybeSendSimChangeAlert({
-            user,
-            deviceId: device.id,
-            deviceName: device.name,
-            previousSimState,
-            nextSimState,
-          });
+          if (mightHaveOfflineAlert) {
+            await markDeviceAlertResolved(device.id);
+          }
+          if (simChanged && nextSimState) {
+            const userRows = await db()
+              .select()
+              .from(users)
+              .where(eq(users.id, device.userId))
+              .limit(1);
+            const user = userRows[0];
+            if (user) {
+              await maybeSendSimChangeAlert({
+                user,
+                deviceId: device.id,
+                deviceName: device.name,
+                previousSimState,
+                nextSimState,
+              });
+            }
+          }
         } catch {
           // Best-effort.
         }
       });
     }
 
-    const pending = await claimPendingCommands(device.id);
-
     return ok({
       commands: pending,
-      config: await deviceRuntimeConfig({
-        ...device,
-        simState: nextSimState ?? device.simState,
-        batteryLevel: input.batteryLevel ?? device.batteryLevel,
-        isCharging: input.isCharging ?? device.isCharging,
-      }),
+      config,
       serverTime: new Date().toISOString(),
     });
   } catch (error) {

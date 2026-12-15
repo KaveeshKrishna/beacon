@@ -13,9 +13,18 @@ class BeaconWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? BeaconApplication ?: return Result.success()
-        return when (app.container.syncEngine.run(SyncTrigger.PERIODIC)) {
+        val trigger = if (inputData.getBoolean(KEY_FENCE_VERIFY, false)) {
+            SyncTrigger.FENCE_VERIFY
+        } else {
+            SyncTrigger.PERIODIC
+        }
+        return when (app.container.syncEngine.run(trigger)) {
             is SyncEngine.Outcome.Retry -> Result.retry()
             else -> Result.success()
         }
+    }
+
+    companion object {
+        const val KEY_FENCE_VERIFY = "fence_verify"
     }
 }

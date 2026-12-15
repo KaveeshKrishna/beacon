@@ -198,6 +198,10 @@ export const commandSchema = z
       .trim()
       .max(24)
       .regex(/^[+0-9()\s-]{5,24}$/, "Enter a valid callback phone number.")
+      .refine(
+        (value) => (value.match(/\d/g)?.length ?? 0) >= 3,
+        "Callback phone number must contain at least 3 digits.",
+      )
       .optional(),
   })
   .refine((value) => value.type !== "MESSAGE" || Boolean(value.message), {

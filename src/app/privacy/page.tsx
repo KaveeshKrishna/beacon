@@ -3,6 +3,8 @@ import Link from "next/link";
 
 import { ContentPage, ContentSection } from "@/components/marketing/content-page";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Privacy",
   description:

@@ -51,16 +51,19 @@ Transitive dependencies are not enumerated here; their licenses are available in
 | Component | License |
 | --- | --- |
 | Kotlin standard library and runtime | Apache-2.0 |
-| AndroidX Core, Activity, Lifecycle, WorkManager | Apache-2.0 |
+| AndroidX Core, Activity, Lifecycle, WorkManager, Biometric, ExifInterface | Apache-2.0 |
 | Jetpack Compose UI, Material 3, Material Icons | Apache-2.0 |
 | Kotlinx Coroutines | Apache-2.0 |
+| MapLibre Android SDK (`org.maplibre.gl:android-sdk`) | BSD-2-Clause |
+| Google Play Services Location (`com.google.android.gms:play-services-location`, runtime-optional) | Android Software Development Kit License |
+| Firebase Messaging / BoM (`com.google.firebase:firebase-messaging`, build-optional via `google-services.json`) | Apache-2.0 |
 | Android Gradle Plugin | Apache-2.0 |
 | Gradle wrapper and Gradle distribution | Apache-2.0 |
 | JUnit 4 (test only) | EPL-1.0 |
 | AndroidX Test, Espresso, Compose UI Test (test only) | Apache-2.0 |
 | Android SDK platform and build tools | Apache-2.0, subject to Google's SDK terms |
 
-Beacon does not bundle Firebase, Play Services, analytics, advertising, crash reporting, or a WebView.
+Beacon does not bundle advertising SDKs, analytics/crash reporting (`firebase_analytics_collection_enabled=false`), advertising ID (`AD_ID` removed via manifest merger), or a WebView. Open-source forks built without `android/app/google-services.json` omit Firebase resources automatically, and runtime Play Services calls degrade cleanly to platform providers on de-Googled devices.
 
 ## Fonts
 

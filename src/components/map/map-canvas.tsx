@@ -200,6 +200,7 @@ export default function MapCanvas({
   focus,
   selectedPoint = null,
   fitToken,
+  rangeKey = "default",
   interactive,
 }: {
   points: MapPoint[];
@@ -207,6 +208,7 @@ export default function MapCanvas({
   focus?: { latitude: number; longitude: number } | null;
   selectedPoint?: MapPoint | null;
   fitToken: number;
+  rangeKey?: string;
   interactive: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -219,6 +221,7 @@ export default function MapCanvas({
   const [styleEpoch, setStyleEpoch] = useState(0);
   const [failed, setFailed] = useState(false);
   const lastFit = useRef<string>("");
+  const lastSelectedRef = useRef<boolean>(false);
   const appliedTheme = useRef(initialTheme);
 
   useEffect(() => {
@@ -327,13 +330,18 @@ export default function MapCanvas({
       markersRef.current.push(marker);
     }
 
-    if (
+    const signature = points.length > 0 ? `${fitToken}:${rangeKey}:has-points` : "";
+    const fitRequested = signature !== "" && signature !== lastFit.current;
+
+    const inspectingHistory = Boolean(
       selectedPoint &&
-      latest &&
-      (selectedPoint.latitude !== latest.latitude ||
-        selectedPoint.longitude !== latest.longitude ||
-        selectedPoint.recordedAt !== latest.recordedAt)
-    ) {
+        latest &&
+        (selectedPoint.latitude !== latest.latitude ||
+          selectedPoint.longitude !== latest.longitude ||
+          selectedPoint.recordedAt !== latest.recordedAt),
+    );
+
+    if (inspectingHistory && selectedPoint) {
       const element = document.createElement("div");
       element.className = "beacon-marker beacon-marker--history";
       element.innerHTML = '<span class="beacon-marker__history-dot"></span>';
@@ -341,15 +349,22 @@ export default function MapCanvas({
         .setLngLat([selectedPoint.longitude, selectedPoint.latitude])
         .addTo(map);
       markersRef.current.push(marker);
+      if (!fitRequested) {
+        map.easeTo({
+          center: [selectedPoint.longitude, selectedPoint.latitude],
+          duration: 280,
+        });
+      }
+    } else if (!fitRequested && lastSelectedRef.current && latest) {
       map.easeTo({
-        center: [selectedPoint.longitude, selectedPoint.latitude],
+        center: [latest.longitude, latest.latitude],
         duration: 280,
       });
     }
+    lastSelectedRef.current = inspectingHistory;
 
     if (points.length > 0) {
-      const signature = `${fitToken}:has-points`;
-      if (signature !== lastFit.current) {
+      if (fitRequested) {
         lastFit.current = signature;
         if (points.length === 1) {
           map.easeTo({
@@ -376,7 +391,7 @@ export default function MapCanvas({
         duration: 500,
       });
     }
-  }, [points, fences, ready, fitToken, styleEpoch, focus, selectedPoint]);
+  }, [points, fences, ready, fitToken, rangeKey, styleEpoch, focus, selectedPoint]);
 
   return (
     <div className="relative h-full w-full">

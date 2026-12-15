@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SignificantMotionWatcher {
     private const val MOTION_DEBOUNCE_MS = 90_000L
     private val armed = AtomicBoolean(false)
+    @Volatile
     private var activeListener: TriggerEventListener? = null
 
     fun sync(context: Context, prefs: AppPreferences) {

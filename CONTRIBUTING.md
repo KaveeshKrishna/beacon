@@ -74,7 +74,7 @@ cd android
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The Android JVM tests run on the host and need no emulator. CI currently runs the web checks, `assembleDebug`, and `lintRelease`; adding `testDebugUnitTest` to CI is tracked in [docs/ROADMAP.md](docs/ROADMAP.md). Release signing, `assembleRelease`, and the full release checklist stay in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#release-checklist-for-the-app).
+The Android JVM tests run on the host and need no emulator. CI runs the web checks (`typecheck`, `lint`, `test`, `build`), the Cloudflare Worker `typecheck`, plus Android `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintRelease`. Release signing, `:app:assembleRelease`, and `.github/workflows/release-android.yml` secrets are covered in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#release-checklist-for-the-app) and [docs/VPS.md](docs/VPS.md#11-android-apk-and-in-app-updates).
 
 If you change the schema:
 

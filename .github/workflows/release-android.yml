@@ -59,6 +59,7 @@ jobs:
             echo "::error::Failed to base64-decode ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
+          chmod 600 android/beacon-release.jks
 
           if ! keytool -list -keystore android/beacon-release.jks -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null 2>&1; then
             echo "::error::Keystore verification failed: check ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS."
@@ -78,6 +79,7 @@ jobs:
               fh.write(f"storePassword={prop_escape(os.environ['ANDROID_KEYSTORE_PASSWORD'])}\n")
               fh.write(f"keyAlias={prop_escape(os.environ['ANDROID_KEY_ALIAS'])}\n")
               fh.write(f"keyPassword={prop_escape(os.environ['ANDROID_KEY_PASSWORD'])}\n")
+          os.chmod("android/keystore.properties", 0o600)
 
           raw_gs = os.environ.get("ANDROID_GOOGLE_SERVICES_JSON", "").lstrip("\ufeff").strip()
           if not raw_gs:
@@ -111,6 +113,7 @@ jobs:
           with open("android/app/google-services.json", "w", encoding="utf-8") as fh:
               json.dump(parsed, fh, indent=2)
               fh.write("\n")
+          os.chmod("android/app/google-services.json", 0o600)
           print("Optional Firebase google-services.json validated and staged.")
           PYEOF
 
@@ -230,6 +233,11 @@ jobs:
           else
             VER=$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
             TAG="v${VER}"
+          fi
+
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Release tag must match vX.Y.Z (received invalid tag)."
+            exit 1
           fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then

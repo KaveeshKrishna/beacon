@@ -130,7 +130,7 @@ When FCM push is configured (`FcmBridge` + `BeaconMessagingService`), dashboard 
 Enabling lost mode starts a location foreground service with the notification Android requires. While it runs:
 
 - GPS and network fixes are requested every 30 seconds with a 20 m displacement filter.
-- Each accepted fix triggers an immediate sync, rate-limited to one attempt per 20 seconds.
+- Each accepted fix triggers an immediate sync, rate-limited to one attempt per 30 seconds (`LIVE_GAP_MS`).
 - Commands are polled every 2 minutes.
 - The service is `START_STICKY` and restarts after process death where Android allows it.
 - The service stops itself if the device is unpaired, revoked, or lost mode is switched off.
@@ -226,7 +226,7 @@ The app then hands the verified bytes to a `PackageInstaller` session and `Updat
 
 ### Location quality
 
-The sampler prefers a recent last-known fix that meets the accuracy target, then requests a fresh fix with a timeout. A routine low-power check-in asks the network provider first for up to seven seconds; GPS is only started for the remaining eight seconds when no acceptable network fix arrived. High-accuracy sampling (lost mode, manual locate, fence editor) waits up to 28 seconds for a 50 m fix. The sampler keeps the best available result rather than failing when GPS is unavailable. Mock locations are reported as `isMocked`; the server records the flag but cannot prove a fix is genuine.
+When Play Services are available, the sampler first queries `FusedLocationProviderClient` (`9 s` balanced / `14 s` high accuracy), skipping cold GPS starts on routine unplugged fixes when battery is `<= 15%`. When Play Services are unavailable or return no usable fix, the platform sampler tries a balanced network check-in for up to `6 s`, only starting platform GPS for up to `8 s` when no acceptable network fix arrived (and ignoring coarse `> 45 m` network fixes for 3 minutes after an accurate `<= 30 m` GPS fix). High-accuracy sampling (`LOCATE_NOW`, lost mode, `FENCE_VERIFY`, or the fence editor) waits up to `22 s` for a `35 m` fix, while geofence candidate verifications bypass the 5-minute `lastKnown` cache so the confirmation reading is fresh. Mock locations are reported as `isMocked`; the server records the flag but cannot prove a fix is genuine.
 
 ---
 
@@ -252,7 +252,7 @@ The last known location remains visible in the dashboard while it is inside the 
 
 ## 5. Commands
 
-Commands arrive in the response to a location sync or heartbeat, from the lost-mode two-minute poll, the fence watcher's five-minute poll, or the control worker (15 minutes; 30 on `low`). They expire after 24 hours.
+Commands arrive in the response to a location sync or heartbeat, within ~2 seconds when Firebase Spark FCM push is configured, from the lost-mode two-minute poll, or from `BeaconControlWorker` (every `12` hours safety poll with FCM synced; otherwise `30` minutes on `balanced`/`high` and `60` minutes on `low`). Unacknowledged claimed commands are persisted encrypted locally until execution and acknowledgment succeed, and commands expire server-side after 24 hours.
 
 | Command | Behavior | Acknowledged as |
 | --- | --- | --- |

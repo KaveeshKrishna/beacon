@@ -31,6 +31,12 @@ class LocationSampler(
     private val context: Context,
     private val prefs: AppPreferences,
 ) {
+    @Volatile
+    private var lastGpsFixAtMs: Long = 0L
+
+    @Volatile
+    private var lastGpsAccuracyM: Float = Float.MAX_VALUE
+
     fun hasForegroundPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(
             context,
@@ -43,14 +49,19 @@ class LocationSampler(
         return fine || coarse
     }
 
-    suspend fun collect(highAccuracy: Boolean = false): LocationPoint? {
+    suspend fun collect(
+        highAccuracy: Boolean = false,
+        bypassLastKnownCache: Boolean = false,
+    ): LocationPoint? {
         if (!hasForegroundPermission()) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val status = DeviceStatusReader.read(context)
-        val lowBattery = !highAccuracy &&
-            !prefs.lostMode &&
-            (status.batteryLevel ?: 100) in 1..LOW_BATTERY_GPS_SKIP_PCT &&
-            status.isCharging != true
+        val lowBattery = LocationSelectionMath.shouldSkipLowBatteryGps(
+            batteryLevel = status.batteryLevel,
+            isCharging = status.isCharging,
+            highAccuracy = highAccuracy,
+            lostMode = prefs.lostMode,
+        )
 
         val providers = availableProviders(manager, highAccuracy, lowBattery)
         if (providers.isEmpty() && !isPlayServicesAvailable()) return null
@@ -58,25 +69,33 @@ class LocationSampler(
         val now = System.currentTimeMillis()
         val maxCacheAgeMs = if (highAccuracy) 90_000L else 5 * 60_000L
         val allLastKnown = providers.mapNotNull { provider -> safeLastKnown(manager, provider) }
-        val usableLastKnown = allLastKnown
-            .filter { loc ->
-                val age = now - loc.time
-                age in 0..maxCacheAgeMs &&
-                    loc.accuracy <= if (highAccuracy) 30f else 100f
+        if (!bypassLastKnownCache) {
+            val usableLastKnown = allLastKnown
+                .filter { loc ->
+                    LocationSelectionMath.isUsableLastKnownCache(
+                        ageMs = now - loc.time,
+                        accuracyM = if (loc.hasAccuracy()) loc.accuracy else Float.MAX_VALUE,
+                        maxCacheAgeMs = maxCacheAgeMs,
+                        maxAccuracyM = if (highAccuracy) 30f else 100f,
+                    )
+                }
+                .minByOrNull { loc -> quality(loc) }
+            if (usableLastKnown != null) {
+                recordIfPrecise(usableLastKnown)
+                return toPoint(usableLastKnown)
             }
-            .minByOrNull { loc -> quality(loc) }
-        if (usableLastKnown != null) {
-            return toPoint(usableLastKnown)
         }
 
         val fused = if (isPlayServicesAvailable()) {
-            collectFused(highAccuracy, lowBattery)
+            collectFused(highAccuracy, lowBattery, bypassLastKnownCache)
         } else {
             null
         }
         if (fused != null &&
+            (!bypassLastKnownCache || (now - fused.time) <= 25_000L) &&
             fused.accuracy <= if (highAccuracy) HIGH_ACCURACY_M else LOW_POWER_TARGET_M
         ) {
+            recordIfPrecise(fused)
             return toPoint(fused)
         }
 
@@ -94,12 +113,18 @@ class LocationSampler(
         }
 
         val maxFallbackAgeMs = if (highAccuracy) 2 * 60_000L else MAX_FALLBACK_AGE_MS
-        val boundedLastKnown = allLastKnown
-            .filter { loc -> (System.currentTimeMillis() - loc.time) in 0..maxFallbackAgeMs }
-            .minByOrNull { loc -> quality(loc) }
+        val boundedLastKnown = if (bypassLastKnownCache) {
+            null
+        } else {
+            val fallbackNow = System.currentTimeMillis()
+            allLastKnown
+                .filter { loc -> LocationSelectionMath.isFreshEnough(fallbackNow - loc.time, maxFallbackAgeMs) }
+                .minByOrNull { loc -> quality(loc) }
+        }
 
         val best = listOfNotNull(fused, fresh, boundedLastKnown)
             .minByOrNull { location -> quality(location) }
+        best?.let(::recordIfPrecise)
         return best?.let(::toPoint)
     }
 
@@ -114,6 +139,7 @@ class LocationSampler(
     private suspend fun collectFused(
         highAccuracy: Boolean,
         lowBattery: Boolean,
+        bypassCache: Boolean = false,
     ): Location? {
         if (!hasForegroundPermission()) return null
         val fine = ContextCompat.checkSelfPermission(
@@ -126,13 +152,18 @@ class LocationSampler(
             else -> Priority.PRIORITY_BALANCED_POWER_ACCURACY
         }
         val timeoutMs = if (highAccuracy) FUSED_HIGH_TIMEOUT_MS else FUSED_BALANCED_TIMEOUT_MS
+        val maxUpdateAgeMs = when {
+            bypassCache -> 5_000L
+            highAccuracy -> 30_000L
+            else -> 120_000L
+        }
         return withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { continuation ->
                 val cts = CancellationTokenSource()
                 val req = CurrentLocationRequest.Builder()
                     .setPriority(priority)
                     .setDurationMillis(timeoutMs - 500L)
-                    .setMaxUpdateAgeMillis(if (highAccuracy) 30_000L else 120_000L)
+                    .setMaxUpdateAgeMillis(maxUpdateAgeMs)
                     .build()
                 try {
                     LocationServices.getFusedLocationProviderClient(context)
@@ -178,12 +209,25 @@ class LocationSampler(
             )
         }
 
+        val now = System.currentTimeMillis()
+        val netAcc = if (network != null && network.hasAccuracy()) network.accuracy else Float.MAX_VALUE
+        val preferRecentGps = LocationSelectionMath.shouldPreferRecentGps(
+            isGps = false,
+            accuracyM = netAcc,
+            recentGpsAgeMs = now - lastGpsFixAtMs,
+            recentGpsAccuracyM = lastGpsAccuracyM,
+        )
         val networkUsable = network != null &&
-            network.accuracy <= LOW_POWER_TARGET_M &&
-            System.currentTimeMillis() - network.time <= LOW_POWER_MAX_AGE_MS
-        if (networkUsable || lowBattery) return network
+            !preferRecentGps &&
+            netAcc <= LOW_POWER_TARGET_M &&
+            now - network.time <= LOW_POWER_MAX_AGE_MS
+        if (networkUsable || lowBattery) {
+            return if (preferRecentGps) null else network
+        }
 
-        if (!providers.contains(LocationManager.GPS_PROVIDER)) return network
+        if (!providers.contains(LocationManager.GPS_PROVIDER)) {
+            return if (preferRecentGps) null else network
+        }
         val gps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestCurrentPlatform(
                 manager = manager,
@@ -198,7 +242,8 @@ class LocationSampler(
                 timeoutMs = LOW_POWER_GPS_TIMEOUT_MS,
             )
         }
-        return listOfNotNull(network, gps).minByOrNull { location -> quality(location) }
+        return listOfNotNull(if (preferRecentGps) null else network, gps)
+            .minByOrNull { location -> quality(location) }
     }
 
     @SuppressLint("MissingPermission")
@@ -349,6 +394,17 @@ class LocationSampler(
         return accuracy + ageSeconds * 1.2 + providerPenalty
     }
 
+    private fun recordIfPrecise(location: Location) {
+        if (!location.hasAccuracy()) return
+        val provider = location.provider
+        if ((provider == LocationManager.GPS_PROVIDER || provider == "fused") &&
+            location.accuracy <= LocationSelectionMath.PRECISE_GPS_ACCURACY_M
+        ) {
+            lastGpsFixAtMs = System.currentTimeMillis()
+            lastGpsAccuracyM = location.accuracy
+        }
+    }
+
     private fun toPoint(location: Location): LocationPoint {
         val status = DeviceStatusReader.read(context)
         val heading = if (location.hasBearing()) {
@@ -386,6 +442,48 @@ class LocationSampler(
         const val LOW_POWER_GPS_TIMEOUT_MS = 8_000L
         const val LOW_POWER_MAX_AGE_MS = 2 * 60_000L
         const val MAX_FALLBACK_AGE_MS = 15 * 60_000L
-        const val LOW_BATTERY_GPS_SKIP_PCT = 15
+    }
+}
+
+/**
+ * Pure location-selection predicates kept framework-free for JVM unit testing.
+ */
+object LocationSelectionMath {
+    const val LOW_BATTERY_GPS_SKIP_PCT = 15
+    const val PRECISE_GPS_ACCURACY_M = 30f
+    const val GPS_DOMINANCE_WINDOW_MS = 180_000L
+    const val MAX_DOMINATED_NETWORK_ACCURACY_M = 45f
+
+    fun isFreshEnough(ageMs: Long, maxAgeMs: Long): Boolean =
+        ageMs in 0..maxAgeMs
+
+    fun isUsableLastKnownCache(
+        ageMs: Long,
+        accuracyM: Float,
+        maxCacheAgeMs: Long,
+        maxAccuracyM: Float,
+    ): Boolean = isFreshEnough(ageMs, maxCacheAgeMs) && accuracyM <= maxAccuracyM
+
+    fun shouldSkipLowBatteryGps(
+        batteryLevel: Int?,
+        isCharging: Boolean?,
+        highAccuracy: Boolean,
+        lostMode: Boolean,
+    ): Boolean =
+        !highAccuracy &&
+            !lostMode &&
+            isCharging != true &&
+            (batteryLevel ?: 100) in 0..LOW_BATTERY_GPS_SKIP_PCT
+
+    fun shouldPreferRecentGps(
+        isGps: Boolean,
+        accuracyM: Float,
+        recentGpsAgeMs: Long,
+        recentGpsAccuracyM: Float,
+    ): Boolean {
+        if (isGps) return false
+        if (recentGpsAgeMs !in 0..GPS_DOMINANCE_WINDOW_MS) return false
+        return recentGpsAccuracyM <= PRECISE_GPS_ACCURACY_M &&
+            accuracyM > MAX_DOMINATED_NETWORK_ACCURACY_M
     }
 }

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { commandSchema, locationBatchSchema } from "@/lib/validation";
+import {
+  commandAckSchema,
+  commandSchema,
+  heartbeatSchema,
+  locationBatchSchema,
+} from "@/lib/validation";
 
 describe("device and command validation", () => {
   it("accepts coalesced heartbeat telemetry in location batches", () => {
@@ -18,17 +23,35 @@ describe("device and command validation", () => {
         },
       ],
       simState: "READY",
-      appVersion: "0.2.0",
+      appVersion: "0.2.1",
       androidVersion: "15",
       fcmToken: "dE_9Ab:APA91bExample_Token-1234",
     });
 
     expect(parsed.simState).toBe("READY");
-    expect(parsed.appVersion).toBe("0.2.0");
+    expect(parsed.appVersion).toBe("0.2.1");
     expect(parsed.fcmToken).toBe("dE_9Ab:APA91bExample_Token-1234");
   });
 
-  it("supports optional lost mode message and callback number", () => {
+  it("rejects malformed or oversized fcmToken values", () => {
+    expect(() =>
+      heartbeatSchema.parse({
+        fcmToken: "bad token with spaces <script>",
+      }),
+    ).toThrow();
+    expect(() =>
+      heartbeatSchema.parse({
+        fcmToken: "a".repeat(4097),
+      }),
+    ).toThrow();
+    expect(() =>
+      heartbeatSchema.parse({
+        batteryLevel: 50.5,
+      }),
+    ).toThrow();
+  });
+
+  it("supports optional lost mode message and callback number with digit checks", () => {
     const parsed = commandSchema.parse({
       type: "LOST_MODE_ON",
       message: "Lost near Central Station",
@@ -37,5 +60,48 @@ describe("device and command validation", () => {
     expect(parsed.type).toBe("LOST_MODE_ON");
     expect(parsed.message).toBe("Lost near Central Station");
     expect(parsed.contactNumber).toBe("+91 98765 43210");
+
+    expect(() =>
+      commandSchema.parse({
+        type: "LOST_MODE_ON",
+        contactNumber: "-----",
+      }),
+    ).toThrow();
+    expect(() =>
+      commandSchema.parse({
+        type: "LOST_MODE_ON",
+        contactNumber: "tel:*21#",
+      }),
+    ).toThrow();
+    expect(() =>
+      commandSchema.parse({
+        type: "MESSAGE",
+      }),
+    ).toThrow();
+  });
+
+  it("enforces commandAckSchema status and plain object result", () => {
+    expect(
+      commandAckSchema.parse({
+        commandId: "00000000-0000-4000-8000-000000000001",
+        status: "completed",
+        result: { message: "Locked" },
+      }).status,
+    ).toBe("completed");
+
+    expect(() =>
+      commandAckSchema.parse({
+        commandId: "00000000-0000-4000-8000-000000000001",
+        status: "unknown",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      commandAckSchema.parse({
+        commandId: "00000000-0000-4000-8000-000000000001",
+        status: "completed",
+        result: ["not", "an", "object"],
+      }),
+    ).toThrow();
   });
 });

@@ -16,16 +16,21 @@ import dev.beacon.app.network.DeviceConfig
 import dev.beacon.app.network.DeviceCommand
 import dev.beacon.app.network.FailureKind
 import dev.beacon.app.notifications.NotificationHelper
+import dev.beacon.app.push.FcmBridge
 import dev.beacon.app.sms.SmsFallback
 import dev.beacon.app.tracking.TrackingService
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class SyncTrigger {
     PERIODIC,
     MANUAL,
     LIVE,
     COMMAND_POLL,
+    FENCE_VERIFY,
+    LAST_GASP,
 }
 
 class SyncEngine(
@@ -64,7 +69,13 @@ class SyncEngine(
             sampler.hasForegroundPermission()
         ) {
             point = try {
-                sampler.collect(highAccuracy = prefs.lostMode || trigger == SyncTrigger.MANUAL)
+                sampler.collect(
+                    highAccuracy = prefs.lostMode ||
+                        trigger == SyncTrigger.MANUAL ||
+                        trigger == SyncTrigger.FENCE_VERIFY,
+                    bypassLastKnownCache = trigger == SyncTrigger.FENCE_VERIFY ||
+                        trigger == SyncTrigger.MANUAL,
+                )
             } catch (_: Exception) {
                 null
             }
@@ -79,7 +90,7 @@ class SyncEngine(
 
         val status = DeviceStatusReader.read(context)
         val hasInternet = DeviceStatusReader.hasInternet(context)
-        var commands = mutableListOf<DeviceCommand>()
+        val commands = loadPersistedCommands().toMutableList()
         var config: DeviceConfig? = null
         var networkFailure = !hasInternet
         var retry = false
@@ -144,7 +155,9 @@ class SyncEngine(
                         config = result.value.config
                         sentSomething = true
                         prefs.lastHeartbeatAt = System.currentTimeMillis()
-                        if (pendingFcm != null) prefs.fcmTokenSynced = true
+                        if (pendingFcm != null && !result.value.failover) {
+                            prefs.fcmTokenSynced = true
+                        }
                         prefs.lastError = null
                     }
                     is ApiResult.Failure -> {
@@ -230,37 +243,50 @@ class SyncEngine(
 
         config?.let { applyConfig(it, point) }
 
+        val dedupedCommands = commands.distinctBy { it.id }
+        savePersistedCommands(dedupedCommands)
+
         var needsAnotherFlush = false
-        commands
-            .distinctBy { it.id }
-            .forEach { command ->
-                val outcome = try {
-                    commandHandler.handle(command)
-                } catch (_: Exception) {
-                    CommandHandler.Outcome.Ack(
-                        status = "failed",
-                        result = org.json.JSONObject().put("message", "The device could not run this action."),
+        val remainingCommands = mutableListOf<DeviceCommand>()
+        for (command in dedupedCommands) {
+            val outcome = try {
+                commandHandler.handle(command)
+            } catch (_: Exception) {
+                CommandHandler.Outcome.Ack(
+                    status = "failed",
+                    result = JSONObject().put("message", "The device could not run this action."),
+                )
+            }
+            when (outcome) {
+                is CommandHandler.Outcome.Deferred -> Unit
+                is CommandHandler.Outcome.Ack -> {
+                    needsAnotherFlush = needsAnotherFlush || outcome.needsFlush
+                    val ackResult = api.acknowledge(
+                        serverUrl = pairing.serverUrl,
+                        token = pairing.token,
+                        commandId = command.id,
+                        status = outcome.status,
+                        result = outcome.result,
                     )
-                }
-                when (outcome) {
-                    is CommandHandler.Outcome.Deferred -> Unit
-                    is CommandHandler.Outcome.Ack -> {
-                        needsAnotherFlush = needsAnotherFlush || outcome.needsFlush
-                        api.acknowledge(
-                            serverUrl = pairing.serverUrl,
-                            token = pairing.token,
-                            commandId = command.id,
-                            status = outcome.status,
-                            result = outcome.result,
-                        )
+                    // Keep the command queued locally if acknowledgment fails transiently
+                    // so a killed or offline session never drops an already-claimed action.
+                    if (ackResult is ApiResult.Failure &&
+                        ackResult.status != 404 &&
+                        ackResult.status !in PERMANENT_REJECTION_STATUSES
+                    ) {
+                        remainingCommands += command
                     }
                 }
             }
+        }
+        savePersistedCommands(remainingCommands)
 
         if (needsAnotherFlush && hasInternet && queue.count() > 0) {
             when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
                 is FlushResult.Success -> {
-                    prefs.lastSyncAt = System.currentTimeMillis()
+                    val flushedAt = System.currentTimeMillis()
+                    prefs.lastSyncAt = flushedAt
+                    prefs.lastHeartbeatAt = flushedAt
                     prefs.lastError = null
                     sentSomething = true
                     result.config?.let { applyConfig(it, point) }
@@ -319,7 +345,9 @@ class SyncEngine(
         ) {
             is ApiResult.Success -> {
                 queue.delete(ids)
-                if (fcmToSend != null) prefs.fcmTokenSynced = true
+                if (fcmToSend != null && !result.value.failover) {
+                    prefs.fcmTokenSynced = true
+                }
                 FlushResult.Success(result.value.commands, result.value.config)
             }
             is ApiResult.Failure -> {
@@ -397,7 +425,7 @@ class SyncEngine(
                 prefs.instantFenceAlerts &&
                 !TrackingScheduler.shouldRunForegroundService(prefs)
             ) {
-                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L)
+                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L, forceFresh = true)
             }
         } else if (fencesChanged) {
             // Without a fix the current fence is unknown. Treat the device as
@@ -406,7 +434,8 @@ class SyncEngine(
         }
 
         val controlIntervalMismatch =
-            prefs.fcmTokenSynced && prefs.scheduledControlMinutes in 1..60
+            (prefs.fcmTokenSynced && prefs.scheduledControlMinutes in 1..60) ||
+                (!prefs.fcmTokenSynced && prefs.scheduledControlMinutes > 60)
 
         if (intervalBefore != prefs.effectiveIntervalMinutes() ||
             profileChanged ||
@@ -418,12 +447,57 @@ class SyncEngine(
         }
     }
 
+    private fun loadPersistedCommands(): List<DeviceCommand> {
+        val raw = prefs.pendingCommandsJson ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList(array.length()) {
+                for (index in 0 until array.length()) {
+                    val obj = array.optJSONObject(index) ?: continue
+                    val id = obj.optString("id")
+                    val type = obj.optString("type")
+                    if (id.isBlank() || type.isBlank()) continue
+                    add(
+                        DeviceCommand(
+                            id = id,
+                            type = type,
+                            payload = obj.optJSONObject("payload") ?: JSONObject(),
+                            expiresAt = obj.optString("expiresAt"),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun savePersistedCommands(commands: List<DeviceCommand>) {
+        if (commands.isEmpty()) {
+            prefs.pendingCommandsJson = null
+            return
+        }
+        val array = JSONArray()
+        commands.forEach { cmd ->
+            array.put(
+                JSONObject().apply {
+                    put("id", cmd.id)
+                    put("type", cmd.type)
+                    put("payload", cmd.payload)
+                    put("expiresAt", cmd.expiresAt)
+                },
+            )
+        }
+        prefs.pendingCommandsJson = array.toString()
+    }
+
     private fun handleRevoked() {
         prefs.markAuthRevoked()
         prefs.lastError = "This device was unpaired or revoked. Pair it again to resume."
         queue.clear()
         TrackingScheduler.cancel(context)
         TrackingService.stop(context)
+        FcmBridge.clearRegistration(context)
         NotificationHelper.showRevoked(context)
     }
 

@@ -50,7 +50,9 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
 RUN addgroup -S -g 1001 nodejs \
-  && adduser -S -u 1001 -G nodejs nextjs
+  && adduser -S -u 1001 -G nodejs nextjs \
+  && mkdir -p /app/.next/cache \
+  && chown -R nextjs:nodejs /app/.next
 
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -61,6 +63,6 @@ USER nextjs
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health/live').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"]
 
 CMD ["node", "server.js"]

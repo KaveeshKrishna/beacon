@@ -8,6 +8,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import dev.beacon.app.core.AppPreferences
 import dev.beacon.app.push.FcmBridge
 import dev.beacon.app.tracking.TrackingService
@@ -37,33 +38,50 @@ object TrackingScheduler {
     fun shouldRunForegroundService(prefs: AppPreferences): Boolean =
         prefs.lostMode || prefs.effectiveIntervalMinutes() in 1 until MIN_PERIODIC_MINUTES
 
-    fun scheduleFromPreferences(context: Context, prefs: AppPreferences) {
+    fun scheduleFromPreferences(
+        context: Context,
+        prefs: AppPreferences,
+        fromBoot: Boolean = false,
+    ) {
         if (prefs.pairing() == null || prefs.authRevoked) {
             cancel(context)
             return
         }
 
         FcmBridge.ensureRegistered(context, prefs)
-        GeofenceMonitor.sync(context, prefs)
+        GeofenceMonitor.sync(context, prefs, force = fromBoot)
         SignificantMotionWatcher.sync(context, prefs)
 
-        val interval = prefs.effectiveIntervalMinutes()
-        if (shouldRunForegroundService(prefs)) {
-            WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
-            prefs.scheduledIntervalMinutes = -1
+        // Always keep WorkManager fallback workers armed before attempting to
+        // start the foreground service. TrackingService cancels periodic work
+        // only once startForeground() actually succeeds (Android 15+ forbids
+        // starting location foreground services directly from BOOT_COMPLETED).
+        scheduleFallbackWorkers(context, prefs)
+
+        if (shouldRunForegroundService(prefs) && !fromBoot) {
             try {
                 TrackingService.start(context)
-                cancelControl(context, prefs)
             } catch (_: Exception) {
-                enqueuePeriodic(context, prefs, maxOf(interval, MIN_PERIODIC_MINUTES))
-                enqueueControl(context, prefs)
+                // Fallback WorkManager jobs remain scheduled above.
             }
             return
         }
 
-        TrackingService.stop(context)
-        enqueuePeriodic(context, prefs, interval)
+        if (!shouldRunForegroundService(prefs)) {
+            TrackingService.stop(context)
+        }
+    }
+
+    fun scheduleFallbackWorkers(context: Context, prefs: AppPreferences) {
+        val interval = prefs.effectiveIntervalMinutes()
+        enqueuePeriodic(context, prefs, maxOf(interval, MIN_PERIODIC_MINUTES))
         enqueueControl(context, prefs)
+    }
+
+    fun onForegroundTrackingStarted(context: Context, prefs: AppPreferences) {
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+        prefs.scheduledIntervalMinutes = -1
+        cancelControl(context, prefs)
     }
 
     private fun enqueuePeriodic(
@@ -156,8 +174,13 @@ object TrackingScheduler {
         )
     }
 
-    fun verifyFenceSoon(context: Context, delaySeconds: Long = 0L) {
+    fun verifyFenceSoon(
+        context: Context,
+        delaySeconds: Long = 0L,
+        forceFresh: Boolean = true,
+    ) {
         val builder = OneTimeWorkRequestBuilder<BeaconWorker>()
+            .setInputData(workDataOf(BeaconWorker.KEY_FENCE_VERIFY to forceFresh))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)
         if (delaySeconds > 0L) {
             builder.setInitialDelay(delaySeconds, TimeUnit.SECONDS)

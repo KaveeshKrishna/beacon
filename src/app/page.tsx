@@ -39,5 +39,5 @@ export default async function HomePage() {
     );
   }
 
-  return <LandingPage />;
+  return <LandingPage allowSignups={env.ALLOW_SIGNUPS} />;
 }

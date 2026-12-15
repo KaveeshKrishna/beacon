@@ -65,19 +65,23 @@ class CommandHandler(
     private fun enableLostMode(command: DeviceCommand): Outcome {
         prefs.lostMode = true
         val message = command.payload.optString("message").trim().take(200)
-        if (message.isNotBlank()) {
-            prefs.lastOwnerMessage = message
-        }
-        val callback = command.payload.optString("contactNumber").trim().take(24)
-        if (callback.isNotBlank()) {
-            prefs.ownerCallbackNumber = callback
-        }
+        prefs.lastOwnerMessage = message.ifBlank { null }
+        val rawCallback = command.payload.optString("contactNumber").trim().take(24)
+        prefs.ownerCallbackNumber = sanitizeCallbackNumber(rawCallback)
         NotificationHelper.showAlarm(context)
         AlarmPlayer.start(context, 60_000L)
+        NotificationHelper.updateTracking(
+            context,
+            lostMode = true,
+            fenceWatch = false,
+            ownerMessage = prefs.lastOwnerMessage,
+            ownerCallbackNumber = prefs.ownerCallbackNumber,
+        )
         val serviceStarted = try {
             TrackingService.start(context)
             true
         } catch (_: Exception) {
+            dev.beacon.app.location.TrackingScheduler.scheduleFallbackWorkers(context, prefs)
             false
         }
         return ack(
@@ -88,6 +92,17 @@ class CommandHandler(
                 "Lost mode saved, but Android refused the live service. Periodic tracking continues."
             },
         )
+    }
+
+    private fun sanitizeCallbackNumber(value: String): String? {
+        if (value.isBlank()) return null
+        if (!value.matches(CALLBACK_NUMBER_RE)) return null
+        if (value.count { it.isDigit() } < 3) return null
+        return value
+    }
+
+    private companion object {
+        val CALLBACK_NUMBER_RE = Regex("^[+0-9()\\s-]{5,24}$")
     }
 
     private fun disableLostMode(): Outcome {

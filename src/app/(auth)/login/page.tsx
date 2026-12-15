@@ -9,7 +9,16 @@ import { getEnv } from "@/lib/env";
 import { safeNextPath } from "@/lib/safe-path";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Sign in" };
+
+export async function generateMetadata(): Promise<Metadata> {
+  const env = getEnv();
+  return {
+    title: "Sign in",
+    ...(env.SITE_MODE === "private"
+      ? { robots: { index: false, follow: false } }
+      : {}),
+  };
+}
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -22,6 +31,7 @@ export default async function LoginPage({
   const next = safeNextPath(typeof params.next === "string" ? params.next : null);
   const session = await getOptionalUser();
   if (session && isFullyAuthenticated(session)) redirect(next ?? "/app");
+  if (session?.user.mfaEnrollmentRequired) redirect("/mfa/setup");
 
   const env = getEnv();
 

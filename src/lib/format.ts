@@ -29,6 +29,21 @@ export function formatDistance(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+function formatWithFallback(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  timeZone?: string,
+): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", {
+      ...options,
+      timeZone: "UTC",
+    }).format(date);
+  }
+}
+
 export function formatDateTime(
   input: Date | string | number | null | undefined,
   timeZone = "UTC",
@@ -36,11 +51,7 @@ export function formatDateTime(
   if (!input) return "—";
   const date = new Date(input);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone,
-  }).format(date);
+  return formatWithFallback(date, { dateStyle: "medium", timeStyle: "short" }, timeZone);
 }
 
 export function formatTime(
@@ -50,13 +61,11 @@ export function formatTime(
   if (!input) return "—";
   const date = new Date(input);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
+  return formatWithFallback(
+    date,
+    { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false },
     timeZone,
-  }).format(date);
+  );
 }
 
 export function formatDate(
@@ -66,12 +75,11 @@ export function formatDate(
   if (!input) return "—";
   const date = new Date(input);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
+  return formatWithFallback(
+    date,
+    { day: "2-digit", month: "short", year: "numeric" },
     timeZone,
-  }).format(date);
+  );
 }
 
 export function formatRelative(

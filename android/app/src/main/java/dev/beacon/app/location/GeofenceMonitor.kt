@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -21,6 +23,8 @@ import dev.beacon.app.core.GeofenceInfo
  * Falls back cleanly on de-Googled devices where Play Services are absent.
  */
 object GeofenceMonitor {
+    private const val PREFS_NAME = "beacon.geofence.monitor"
+    private const val KEY_SIGNATURE = "fence-sig"
     private const val MIN_OS_RADIUS_M = 100f
     private const val NOTIFICATION_RESPONSIVENESS_MS = 15_000
 
@@ -47,7 +51,19 @@ object GeofenceMonitor {
         }
     }
 
-    fun sync(context: Context, prefs: AppPreferences): Boolean {
+    fun resetCache(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SIGNATURE)
+            .apply()
+    }
+
+    @Synchronized
+    fun sync(
+        context: Context,
+        prefs: AppPreferences,
+        force: Boolean = false,
+    ): Boolean {
         if (!isPlayServicesAvailable(context)) return false
         val fences = prefs.geofences
         if (prefs.pairing() == null ||
@@ -60,23 +76,30 @@ object GeofenceMonitor {
             return false
         }
 
-        val signature = fences.joinToString("|") {
+        val locationManager = context.getSystemService(LocationManager::class.java)
+        val locationEnabled = locationManager?.isLocationEnabled == true
+        if (!locationEnabled) {
+            resetCache(context)
+            return false
+        }
+
+        val bootCount = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        }.getOrDefault(0)
+        val signature = "boot=$bootCount|" + fences.joinToString("|") {
             "${it.id}:${it.centerLat}:${it.centerLon}:${it.radiusM}"
         }
-        val key = "fence-sig"
-        val store = context.getSharedPreferences("beacon.geofence.monitor", Context.MODE_PRIVATE)
-        if (store.getString(key, null) == signature) {
+        val store = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!force && store.getString(KEY_SIGNATURE, null) == signature) {
             return true
         }
 
-        return registerFences(context, fences, signature, store, key)
+        return registerFences(context, fences, signature, store, KEY_SIGNATURE)
     }
 
+    @Synchronized
     fun clear(context: Context) {
-        context.getSharedPreferences("beacon.geofence.monitor", Context.MODE_PRIVATE)
-            .edit()
-            .remove("fence-sig")
-            .apply()
+        resetCache(context)
         if (!isPlayServicesAvailable(context)) return
         try {
             LocationServices.getGeofencingClient(context)
@@ -120,9 +143,13 @@ object GeofenceMonitor {
 
             client.removeGeofences(pending).addOnCompleteListener {
                 try {
-                    client.addGeofences(request, pending).addOnSuccessListener {
-                        store.edit().putString(key, signature).apply()
-                    }
+                    client.addGeofences(request, pending)
+                        .addOnSuccessListener {
+                            store.edit().putString(key, signature).apply()
+                        }
+                        .addOnFailureListener {
+                            store.edit().remove(key).apply()
+                        }
                 } catch (_: SecurityException) {
                     store.edit().remove(key).apply()
                 }

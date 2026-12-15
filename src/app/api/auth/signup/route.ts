@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import {
+  ApiError,
   assertContentType,
   assertMethod,
   errorResponse,
@@ -34,10 +35,11 @@ export async function POST(request: NextRequest) {
     const env = getEnv();
 
     if (!env.ALLOW_SIGNUPS) {
-      return ok({
-        message:
-          "Registration is closed on this instance. Ask the operator to create an account for you.",
-      });
+      throw new ApiError(
+        403,
+        "signups_disabled",
+        "Registration is closed on this instance. Ask the operator to create an account for you.",
+      );
     }
 
     await enforceRateLimit({

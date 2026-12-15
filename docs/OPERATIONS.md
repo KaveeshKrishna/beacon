@@ -285,9 +285,9 @@ Beacon is not a covert surveillance product. If an instance is reported as used 
    LIMIT 5;
    ```
 
-   A fix is ignored for a fence when `accuracy_m > max(40, min(500, radius_m * 0.5))`. A 250 m fence ignores fixes worse than 125 m; a 50 m fence ignores anything worse than 40 m. If every recent fix is a coarse network fix, the fence cannot move state. Do not "fix" this by loosening the rule; check that the phone has a usable GPS or Wi-Fi fix.
+   A fix is ignored for a fence when `accuracy_m > max(40, min(350, radius_m * 0.45))`. A 250 m fence ignores fixes worse than 112.5 m; a 50 m fence ignores anything worse than 40 m. If every recent fix is a coarse network fix, the fence cannot move state. Do not "fix" this by loosening the rule; check that the phone has a usable GPS or Wi-Fi fix.
 
-3. A move between `radius - margin` and `radius + margin` is a deadband, where `margin = min(max(accuracy_m * 0.75, 25), radius_m * 0.35)`. Alternating readings inside that band are intentionally ignored. A shallow crossing needs two consecutive fixes; a deep move confirms at once. Expect up to one extra fix of latency near the edge.
+3. A move between `radius - margin` and `radius + margin` is a deadband, where `margin = min(max(accuracy_m * 1.15, 30), radius_m * 0.35)`. Alternating readings inside that band are intentionally ignored. **Every** crossing (including deep moves — there is no single-fix bypass) requires at least two consecutive consistent fixes separated by at least 20 seconds (`GEOFENCE_CONFIRM_GAP_MS`) and within 150 minutes (`GEOFENCE_PENDING_TTL_MS`). Expect one quick verification fix ~25 seconds after an initial candidate crossing.
 
 4. If the fence was just created or its centre/radius edited, `last_inside`, `pending_inside`, and `last_fix_at` are null and the next accepted fix only establishes a baseline. One more fix is needed before an event can occur.
 

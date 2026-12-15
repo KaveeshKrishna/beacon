@@ -36,6 +36,7 @@ class TrackingService : Service() {
     private val lastGpsFixAt = AtomicLong(0L)
     private var lastGpsAccuracyM: Float = Float.MAX_VALUE
     private var cadenceKey: String? = null
+    private var foregroundStarted = false
 
     private val app: BeaconApplication
         get() = application as BeaconApplication
@@ -45,6 +46,8 @@ class TrackingService : Service() {
         val notification = NotificationHelper.trackingNotification(
             this,
             lostMode = app.container.prefs.lostMode,
+            ownerMessage = app.container.prefs.lastOwnerMessage,
+            ownerCallbackNumber = app.container.prefs.ownerCallbackNumber,
         )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -56,7 +59,10 @@ class TrackingService : Service() {
             } else {
                 startForeground(NotificationHelper.ID_TRACKING, notification)
             }
+            foregroundStarted = true
         } catch (_: Exception) {
+            foregroundStarted = false
+            TrackingScheduler.scheduleFallbackWorkers(this, app.container.prefs)
             stopSelf()
         }
     }
@@ -64,13 +70,19 @@ class TrackingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = app.container.prefs
         val interval = prefs.effectiveIntervalMinutes()
-        if (prefs.pairing() == null ||
+        if (!foregroundStarted ||
+            prefs.pairing() == null ||
             prefs.authRevoked ||
             !TrackingScheduler.shouldRunForegroundService(prefs)
         ) {
+            if (!foregroundStarted && prefs.pairing() != null && !prefs.authRevoked) {
+                TrackingScheduler.scheduleFallbackWorkers(this, prefs)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
+
+        TrackingScheduler.onForegroundTrackingStarted(this, prefs)
 
         val key = "${prefs.lostMode}|$interval"
         if (key != cadenceKey || listener == null) {
@@ -79,19 +91,24 @@ class TrackingService : Service() {
             pollJob?.cancel()
             cadenceJob?.cancel()
             startLocationUpdates(prefs)
-            startPolling(prefs)
-            startCadenceTicker(prefs)
 
             val now = System.currentTimeMillis()
-            if (now - lastSyncAttempt.get() >= STARTUP_SYNC_GUARD_MS) {
+            val launchedStartupSync = if (now - lastSyncAttempt.get() >= STARTUP_SYNC_GUARD_MS) {
                 lastSyncAttempt.set(now)
                 scope.launch { app.container.syncEngine.run(SyncTrigger.LIVE) }
+                true
+            } else {
+                false
             }
+            startPolling(prefs, delayFirst = launchedStartupSync)
+            startCadenceTicker(prefs)
         }
         NotificationHelper.updateTracking(
             this,
             lostMode = prefs.lostMode,
             fenceWatch = false,
+            ownerMessage = prefs.lastOwnerMessage,
+            ownerCallbackNumber = prefs.ownerCallbackNumber,
         )
         return START_STICKY
     }
@@ -203,9 +220,12 @@ class TrackingService : Service() {
         locationManager = null
     }
 
-    private fun startPolling(prefs: AppPreferences) {
+    private fun startPolling(prefs: AppPreferences, delayFirst: Boolean = false) {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
+            if (delayFirst) {
+                delay(pollIntervalMs(prefs))
+            }
             while (isActive) {
                 if (!prefs.fcmTokenSynced || prefs.lostMode) {
                     app.container.syncEngine.run(SyncTrigger.COMMAND_POLL)

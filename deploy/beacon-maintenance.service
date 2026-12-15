@@ -9,3 +9,7 @@ Type=oneshot
 # Environment=BEACON_ENV_FILE=/srv/apps/beacon/.env
 # Environment=BEACON_INTERNAL_URL=http://127.0.0.1:8089
 ExecStart=/usr/local/bin/beacon-maintenance
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

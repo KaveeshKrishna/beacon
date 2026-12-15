@@ -291,6 +291,7 @@ export type CommandDto = {
   type: string;
   status: string;
   message: string | null;
+  contactNumber: string | null;
   createdAt: string;
   deliveredAt: string | null;
   completedAt: string | null;
@@ -303,6 +304,9 @@ export function toCommandDto(row: Command): CommandDto {
     type: row.type,
     status: row.status,
     message: row.payload?.message ? String(row.payload.message) : null,
+    contactNumber: row.payload?.contactNumber
+      ? String(row.payload.contactNumber)
+      : null,
     createdAt: row.createdAt.toISOString(),
     deliveredAt: row.deliveredAt?.toISOString() ?? null,
     completedAt: row.completedAt?.toISOString() ?? null,

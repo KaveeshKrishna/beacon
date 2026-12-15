@@ -6,6 +6,20 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
+## 0.2.1 — 2026-12-15
+
+### Fixed
+
+- **Cloudflare Worker failover protocol & proxy fixes (`deploy/cloudflare-worker/`).** Restored streaming pass-through on non-failover `/api/device/*` routes (fixing body loss on `/pair`, `/photos`, `/geofences`, `/unpair`, and `/reconnect/*`), switched Worker responses to standard `{ ok: true, data }` / `{ ok: false, error }` JSON envelopes expected by Android `ApiClient`, stopped `POST /api/device/commands/ack` from claiming and dropping pending commands, fixed millisecond truncation on `timestamptz` comparisons, enforced request/method/size checks cleanly, added Neon geofence evaluation + `geofence_events` recording (`notified_at = NULL` for VPS maintenance email dispatch) + `device_alert_state` resolution during failover, and preserved Android's unsynced `fcmToken` flag when an ingest was handled by the edge failover worker.
+- **Android reboot, verification, and Lost Mode reliability.** Fixed `GeofenceMonitor` skipping re-registration after reboots/location toggles by incorporating `BOOT_COUNT` and failure listeners; fixed `BootReceiver` + `TrackingService` failing silently on Android 15+ (`targetSdk 36`) when `lostMode` is active at boot by keeping WorkManager fallbacks armed until `startForeground()` actually succeeds; persisted claimed commands encrypted locally across `BeaconMessagingService` wake windows so a timed-out `LOCATE_NOW` is never dropped; bypassed the 5-minute `lastKnown` cache on `SyncTrigger.FENCE_VERIFY` so 25-second candidate exit checks always collect a fresh fix; fixed two-way `BeaconControlWorker` interval rescheduling, `0%` battery skip boundary, startup double-polling in `TrackingService`, inline `goAsync()` shutdown last-gasp flush in `PowerStateReceiver`, and recent GPS dominance across low-power fixes in `LocationSampler`.
+- **Find My map, lock-screen callback, and dashboard UI polish.** Added accuracy rings, scroll-conflict handling inside vertical scrolling, lifecycle symmetry, and non-snapping camera updates to `FindMyMap`; kept `rememberLiveOrigin` from resetting on 15-second sibling refreshes and smoothed raw accel/mag compass fallbacks; added Android lock-screen `"Call owner"` action + Lost Mode message on the persistent notification alongside stricter `contactNumber` validation; fixed closed-signup HTTP `403` and public CTA suppression across `/security`, `/privacy`, `/terms`, and landing pages when `ALLOW_SIGNUPS=false`; and fixed web timeline scrubber resets, map re-centering on `Live`, and tab cancellation guards.
+
+### Security & Infrastructure
+
+- **Container & script hardening.** Switched container healthchecks to `/api/health/live` (eliminating ~2,880 daily Neon DB wakes from 30s Docker probes), expanded `.dockerignore` to exclude deploy/test/secret patterns, added `pids_limit: 128` and `uid/gid=1001` `tmpfs` ownership in `compose.yml`, stripped client `Cf-Connecting-Ip` in Caddy Option A (`deploy/Caddyfile`), switched `deploy/beacon-maintenance.sh` to stdin `--config -` (preventing `CRON_SECRET` exposure in `ps`) and `deploy/beacon-backup.sh` to temporary `PGPASSFILE` + atomic `.tmp` rename + `flock`, added systemd privilege restrictions, rejected unedited `CHANGE_ME`/`replace-with-*` secrets in `src/lib/env.ts` and `.env.example`, and kept documentation synchronized across `docs/`, `SECURITY.md`, `CONTRIBUTING.md`, and `THIRD_PARTY_NOTICES.md`.
+
+---
+
 ## 0.2.0 — 2026-12-15
 
 ### Fixed

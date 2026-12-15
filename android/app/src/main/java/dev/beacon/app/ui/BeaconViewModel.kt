@@ -528,11 +528,14 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             val session = (access as ApiResult.Success).value
+            val needOriginSample =
+                _account.value.directionDeviceId == null || _account.value.originLatitude == null
             val (devicesResult, origin) = coroutineScope {
                 val devices = async {
                     container.api.mobileDevices(session.serverUrl, session.accessToken)
                 }
                 val fix = async {
+                    if (!needOriginSample) return@async null
                     try {
                         container.sampler.collect(highAccuracy = true)
                     } catch (_: Exception) {
@@ -564,9 +567,9 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
                             devices = devicesResult.value.devices,
                             currentDeviceId = devicesResult.value.currentDeviceId
                                 .ifBlank { session.deviceId },
-                            originLatitude = origin?.latitude,
-                            originLongitude = origin?.longitude,
-                            originAccuracyM = origin?.accuracyM,
+                            originLatitude = origin?.latitude ?: it.originLatitude,
+                            originLongitude = origin?.longitude ?: it.originLongitude,
+                            originAccuracyM = origin?.accuracyM ?: it.originAccuracyM,
                         )
                     }
                 }

@@ -15,7 +15,7 @@ const links = [
   { href: "/#questions", label: "Questions" },
 ];
 
-export function SiteHeader() {
+export function SiteHeader({ allowSignups = true }: { allowSignups?: boolean }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -43,12 +43,14 @@ export function SiteHeader() {
           >
             Sign in
           </Link>
-          <Link
-            className={buttonClasses({ size: "sm", className: "hidden sm:inline-flex" })}
-            href="/signup"
-          >
-            Create account
-          </Link>
+          {allowSignups ? (
+            <Link
+              className={buttonClasses({ size: "sm", className: "hidden sm:inline-flex" })}
+              href="/signup"
+            >
+              Create account
+            </Link>
+          ) : null}
           <button
             aria-expanded={open}
             aria-label={open ? "Close menu" : "Open menu"}
@@ -82,9 +84,11 @@ export function SiteHeader() {
             >
               Sign in
             </Link>
-            <Link className={buttonClasses({ className: "flex-1" })} href="/signup">
-              Create account
-            </Link>
+            {allowSignups ? (
+              <Link className={buttonClasses({ className: "flex-1" })} href="/signup">
+                Create account
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : null}

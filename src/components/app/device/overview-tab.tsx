@@ -71,7 +71,7 @@ export function DeviceOverview({
   onSendCommand: (
     type: CommandType,
     extra?: { message?: string; contactNumber?: string },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }) {
   const latest = points[points.length - 1] ?? null;
   const [fitToken, setFitToken] = useState(0);
@@ -109,20 +109,24 @@ export function DeviceOverview({
               : {}),
           }
         : undefined;
-    setPending(null);
-    if (type === "LOST_MODE_ON") {
-      setLostMessage("");
-      setLostContact("");
+    const ok = await onSendCommand(type, extra);
+    if (ok) {
+      setPending(null);
+      if (type === "LOST_MODE_ON") {
+        setLostMessage("");
+        setLostContact("");
+      }
     }
-    await onSendCommand(type, extra);
   }
 
   async function sendMessage() {
     const trimmed = message.trim();
     if (!trimmed) return;
-    setMessageOpen(false);
-    setMessage("");
-    await onSendCommand("MESSAGE", { message: trimmed });
+    const ok = await onSendCommand("MESSAGE", { message: trimmed });
+    if (ok) {
+      setMessageOpen(false);
+      setMessage("");
+    }
   }
 
   const batteryTone =
@@ -196,7 +200,10 @@ export function DeviceOverview({
                           : "text-muted hover:text-ink",
                       )}
                       key={item.value}
-                      onClick={() => onRangeChange(item.value)}
+                      onClick={() => {
+                        setHistoryIndex(null);
+                        onRangeChange(item.value);
+                      }}
                       type="button"
                     >
                       {item.label}
@@ -225,6 +232,7 @@ export function DeviceOverview({
                   radiusM: fence.radiusM,
                 }))}
                 fitToken={fitToken}
+                rangeKey={range}
                 focus={
                   latest
                     ? { latitude: latest.latitude, longitude: latest.longitude }

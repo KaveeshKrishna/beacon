@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { ApiClientError, apiFetch } from "@/lib/client-api";
 
@@ -16,6 +16,11 @@ const MIN_CHECK_GAP_MS = 10_000;
 export function SessionHeartbeat() {
   const router = useRouter();
   const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   useEffect(() => {
     let stopped = false;
@@ -37,7 +42,10 @@ export function SessionHeartbeat() {
       } catch (error) {
         if (stopped) return;
         if (error instanceof ApiClientError && error.status === 401) {
-          const next = pathname ? `?next=${encodeURIComponent(pathname)}` : "";
+          const currentPath = pathnameRef.current;
+          const next = currentPath
+            ? `?next=${encodeURIComponent(currentPath)}`
+            : "";
           const separator = next ? "&" : "?";
           router.replace(`/login${next}${separator}reason=session-ended`);
           router.refresh();
@@ -64,7 +72,7 @@ export function SessionHeartbeat() {
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [pathname, router]);
+  }, [router]);
 
   return null;
 }
