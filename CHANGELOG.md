@@ -8,6 +8,12 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ## [Unreleased]
 
+Nothing yet.
+
+---
+
+## 0.3.1 — 2026-12-16
+
 ### Fixed
 
 - **False "has gone quiet" alerts inside 60-minute geofences (`src/lib/presence.ts`, `deploy/cloudflare-worker/src/index.ts`, `TrackingScheduler.kt`, `SyncEngine.kt`).**

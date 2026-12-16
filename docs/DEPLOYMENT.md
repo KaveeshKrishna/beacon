@@ -60,6 +60,8 @@ Upgrading to 0.2.0 adds optional `SITE_MODE` (`public` / `private`), `TRUSTED_PR
 
 Upgrading to 0.3.0 adds cadence-aware presence windows and per-device `offlineAlertMode` (`"adaptive"` default vs `"fixed"`, persisted in `devices.config` with no schema migration required), zero-DB SSE live console invalidations (`/api/events` + `/api/overview` + `/api/activity`), normal-priority `config_sync` FCM wakeups on settings/geofence changes, Android zero-permission stationary battery step-down (`StationaryTracker.kt` + batched balanced Fused tracking), and non-blocking Find My `straight-line` origin fixes + cadence-aware staleness (`versionCode 14`). No database schema migration is required between `0.1.9` and `0.3.0`.
 
+Upgrading to 0.3.1 requires no database schema migrations and no new server environment variables. Deploy the updated web app (`expected * 2 + 15` adaptive offline-alert threshold, `GET /api/device/commands` liveness updates, and dashboard `Locate now` / `Sync now` + SSE burst-polling fixes), redeploy the Cloudflare failover Worker (`deploy/cloudflare-worker/src/index.ts`, if enabled) so Worker offline-alert resolution matches `expected * 2 + 15`, and publish Android `v0.3.1` (`versionCode 15`) for immediate `LOCATE_NOW` cache-bypass + queue-flush fixes, guaranteed `SYNC_NOW` / manual heartbeat delivery, WorkManager `interval / 4` flex clamping, geofence transition rescheduling, and `Instant fence alerts` / `Notify on enter / exit` copy alignment.
+
 > **Never point a production `db:push` at a database with real data.** `db:push` is a development convenience and can drop columns. Use `db:migrate` for deployments.
 
 ---

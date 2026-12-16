@@ -2,7 +2,7 @@
 
 Beacon is honest about what a phone app can and cannot do. This page is the list of things that will not work, may work slowly, or require a decision before you rely on Beacon for a real emergency.
 
-**Read this before deploying.** `v0.3.0` has not had an independent security audit.
+**Read this before deploying.** `v0.3.1` has not had an independent security audit.
 
 ---
 
