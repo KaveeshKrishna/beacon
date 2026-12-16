@@ -30,6 +30,8 @@ google-services.json
 
 # Personal / internal documents
 RELAY_API_INTEGRATION.md
+AGENTS.local.md
+*.local.md
 logos/
 
 # Vercel

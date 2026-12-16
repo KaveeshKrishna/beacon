@@ -1,6 +1,7 @@
 # Agent notes
 
 Beacon is a Next.js 15 + PostgreSQL web app and a native Kotlin Android client.
+If a gitignored `AGENTS.local.md` exists in the repository root, read it before planning builds, releases, or deployment changes for operator-specific VPS topology, resource constraints, and workflow rules.
 The web app is stateless and supports two deployment layouts:
 
 - **VPS (primary self-hosting path):** Docker Compose (`node:22-alpine` standalone) or Node.js 22 + systemd, Caddy / Cloudflare Tunnel, optional Neon DB + Cloudflare Worker failover. Read [docs/VPS.md](docs/VPS.md) before changing deployment behavior.
