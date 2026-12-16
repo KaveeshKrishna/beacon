@@ -215,11 +215,13 @@ export function GeofencesTab({
         <div className="flex items-start gap-2 border-t border-line bg-surface-2/40 px-4 py-3">
           <MapPin className="mt-0.5 size-3 shrink-0 text-faint" />
           <p className="text-[10px] leading-4 text-faint">
-            The server evaluates every accepted fix, including points uploaded
-            late from the offline queue. Accuracy is checked, edge jitter is
-            debounced, and the first fix after a fence is created or moved only
-            establishes a baseline. The app caches the geometry so it can pick
-            a check-in interval while offline.
+            These Notify on enter / Notify on exit switches (together with
+            Settings → Notifications → Geofence transitions) control whether
+            emails are sent. The Android app&apos;s Instant fence alerts toggle
+            only controls fast OS/motion/Wi-Fi wake-ups: turning it off on the
+            phone delays detection until regular check-ins, and does not stop
+            email alerts. The first fix after a fence is created or moved only
+            establishes a baseline.
           </p>
         </div>
       </section>
@@ -326,8 +328,9 @@ export function GeofencesTab({
             Create geofence
           </Button>
           <p className="text-[10px] leading-4 text-faint">
-            Email alerts apply when geofence notifications are enabled in account
-            settings. Leave both off to use a fence only for check-in intervals.
+            Email alerts apply when Geofence transitions are enabled in Settings
+            → Notifications. Leave both switches off to stop emails for this
+            fence while keeping its inside/outside check-in interval.
           </p>
         </form>
       </section>

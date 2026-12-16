@@ -6,6 +6,24 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **False "has gone quiet" alerts inside 60-minute geofences (`src/lib/presence.ts`, `deploy/cloudflare-worker/src/index.ts`, `TrackingScheduler.kt`, `SyncEngine.kt`).**
+  - Aligned the adaptive offline-alert threshold in both `resolvePresenceWindows` and the Cloudflare failover Worker with `expected * 2 + 15` minutes (`135` minutes for a 60-minute inside-geofence interval, up from `105` minutes) and raised the `onlineWindowMinutes` formula (`max(12, round(expected * 1.65) + 4)` = `103` minutes for 60 min) so normal WorkManager flex and Android Doze delays do not trigger false "Stale signal" flags or quiet-device emails while keeping tight 45-minute thresholds outside fences.
+  - Clamped WorkManager periodic flex to `interval / 4` (`5–15` min instead of `interval / 2` = `30` min), reducing max zero-Doze gaps on 60-minute schedules from `90` to `75` minutes (`TrackingIntervals.periodicFlexMinutes`).
+  - Fixed `SyncEngine.runLocked` capturing `intervalBefore` *after* `prefs.observeGeofence()` already mutated `insideGeofenceId`, which had prevented geofence enter/exit crossings from rescheduling WorkManager / `TrackingService` cleanly.
+  - Ensured scheduled `SyncTrigger.PERIODIC` runs send a lightweight heartbeat when no new point was queued (after a 5-minute floor) and hand off a single `NetworkType.CONNECTED` urgent sync when transiently offline rather than silently waiting another full 60-minute period.
+- **`Locate now` & `Sync now` command reliability and SSE updates (`CommandHandler.kt`, `SyncEngine.kt`, `GET /api/device/commands`, `device-detail.tsx`).**
+  - `LOCATE_NOW` now passes `bypassLastKnownCache = true`, updates stationary/geofence state on the captured fix, and flushes the location queue **before** acknowledging `completed` so the dashboard's `Last fix` updates immediately when SSE notifies completion.
+  - `SYNC_NOW` and manual app **Sync now** (`SyncTrigger.MANUAL_SYNC`) now guarantee a telemetry heartbeat (`Last check-in`, battery, network, SIM, cadence, config) when the queue is empty even within 25 minutes of a prior check-in, while preserving zero-GPS battery optimization.
+  - `GET /api/device/commands` now updates `lastSeenAt` and clears resolved offline alert state consistently with the Cloudflare Worker failover path, and `DeviceDetail` queues overlapping full location reloads and keeps post-command burst polling active until commands actually leave `pending`/`delivered`.
+- **UI and documentation clarity (`overview-tab.tsx`, `geofences-tab.tsx`, `settings-tab.tsx`, `BeaconApp.kt`, `BeaconViewModel.kt`, `docs/`).**
+  - Added explicit subtitles distinguishing **Locate now** (`Fresh GPS fix`) from **Sync now** (`Status & queue (no GPS)`), clarified that website **Notify on enter / Notify on exit** (plus **Settings → Notifications → Geofence transitions**) govern geofence email delivery while Android's **Instant fence alerts** toggle only controls fast OS/motion/Wi-Fi wake-ups, and synchronized `docs/API.md`, `docs/ANDROID.md`, `docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, `docs/EMAIL.md`, `docs/LIMITATIONS.md`, `docs/DEPLOYMENT.md`, and `deploy/cloudflare-worker/README.md`.
+
+---
+
 ## 0.3.0 — 2026-12-15
 
 ### Added

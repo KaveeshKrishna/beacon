@@ -111,17 +111,17 @@ The home screen shows a protection checklist. Items are advisory, not gates; tra
 
 ### Baseline: WorkManager
 
-A unique periodic worker syncs on a profile-controlled cadence:
+A unique periodic worker syncs on a profile-controlled cadence (with WorkManager flex clamped to `interval / 4` between `5` and `15` minutes):
 
 | Profile | Interval | Flex | Typical use |
 | --- | --- | --- | --- |
-| `low` | 60 min | 30 min | Battery priority |
-| `balanced` (default) | 30 min | 15 min | Normal |
-| `high` | 15 min | 7.5 min | Active recovery |
+| `low` | 60 min | 15 min | Battery priority |
+| `balanced` (default) | 30 min | 7 min | Normal |
+| `high` | 15 min | 5 min | Active recovery |
 
-WorkManager is inexact. Doze, App Standby, and OEM task killers can delay a run by hours. A failed attempt uses exponential backoff starting at 30 seconds. The worker captures one fix, uploads the queue, sends a heartbeat when due, and processes returned commands.
+WorkManager is inexact. Doze, App Standby, and OEM task killers can delay a run by hours. A failed attempt uses exponential backoff starting at 30 seconds; when a periodic check-in wakes up with no internet connection, it hands off a single `NetworkType.CONNECTED`-constrained `OneTimeWorkRequest` instead of spinning offline retries so connectivity recovery flushes immediately even if the process was killed. When a scheduled periodic worker has no new location point (for example when location is unavailable or identical to the last cached fix), it still sends a lightweight heartbeat as long as at least 5 minutes have elapsed since the previous telemetry contact, preventing silent skips. On server-side adaptive offline alerts (`offlineAlertMode: "adaptive"`), the threshold scales to `max(configured, expectedInterval * 2 + 15)` (`135` minutes for a 60-minute inside-geofence interval) so normal WorkManager flex and Doze delays do not trigger false quiet-device emails.
 
-A heartbeat is only sent separately (at most every 25 minutes) when no location batch was just uploaded: every successful `POST /api/device/locations` upload already updates battery level, charging state, network type, SIM state, app/Android version, and any newly refreshed `fcmToken`, cutting background requests roughly in half.
+A heartbeat is only sent separately (at most every 25 minutes on non-periodic triggers, or explicitly on `SYNC_NOW` / manual **Sync now**) when no location batch was just uploaded: every successful `POST /api/device/locations` upload already updates battery level, charging state, network type, SIM state, app/Android version, and any newly refreshed `fcmToken`, cutting background requests roughly in half.
 
 When FCM push is configured (`FcmBridge` + `BeaconMessagingService`), dashboard commands wake the device within seconds via expedited `BeaconWorker` runs, device settings/geofence edits trigger lightweight `commandOnly` `config_sync` refreshes without waking GPS, and `BeaconControlWorker` scales back to a 12-hour safety check. Both the Device info card and Lost Screen show `Push wakeups` as `Active (FCM)` or `Fallback poll`. Without FCM, `BeaconControlWorker` polls commands at 30 minutes (`60` minutes on the `low` profile), and checks `config.mobileSessionActive` returned in regular sync responses instead of making extra polling requests.
 
@@ -164,10 +164,11 @@ Fences can be created from the dashboard or drawn in the app: **Geofences → Ad
 - When Google Play Services are available, `GeofenceMonitor` registers OS-level circular regions (`GeofencingClient`) whose `GeofenceTransitionReceiver` triggers a verification sync when boundaries are crossed.
 - Regardless of Play Services (including de-Googled builds), hardware `Sensor.TYPE_SIGNIFICANT_MOTION` (`SignificantMotionWatcher`) and Wi-Fi connectivity changes (`NetworkCallback` in `BeaconApplication`) trigger debounced edge checks.
 - Whenever a fix produces a `PENDING` boundary crossing, Beacon schedules one quick `WorkManager` verification fix ~25 seconds later (`> 20 s` confirmation gap) so real arrivals/departures alert promptly without draining the battery while stationary.
+- Whenever any fix moves the confirmed inside/outside state and changes the active check-in interval, `SyncEngine` immediately reschedules WorkManager / `TrackingService` to match (capturing the pre-sync interval before `observeGeofence` updates local fence state).
 
 Each fix runs the exact same state machine as the server: a `40–350 m` accuracy gate (`min(350, max(40, radius * 0.45))`), a `1.15σ` deadband around the radius (`min(max(acc * 1.15, 30), radius * 0.35)`), two consecutive consistent readings at least `20 s` apart (with no single-fix `deep` bypass), and a monotonic fix watermark. Only a confirmed crossing alerts; coarse `NETWORK_PROVIDER` updates never override recent accurate GPS fixes, and stale `lastKnownLocation` fixes older than 15 minutes (`2` minutes for high accuracy) are ignored. New or changed fence geometry resets the baseline cleanly.
 
-With the watcher off, adaptation is evaluated only when a check-in happens, using the fix just taken. Even with it on, Android can delay the service, an indoor fix may not move, and the server still evaluates the event against the uploaded fix. Fence alerts are faster, not guaranteed instant.
+**Instant fence alerts vs. web dashboard Notify on enter / exit:** turning **Instant fence alerts** off on the phone does **not** disable geofence email notifications. It only disables the phone's fast OS/motion/Wi-Fi boundary wake-ups so crossings are detected on regular check-ins instead. Whether an email is actually sent is governed exclusively on the server by **Settings → Notifications → Geofence transitions** and each fence's **Notify on enter** / **Notify on exit** switches in the web dashboard. Fence alerts with the watcher on are faster, not guaranteed instant (Android can delay background workers or indoor fixes may stay stale).
 
 ### Linked account, Find My, and recovery
 
@@ -256,8 +257,8 @@ Commands arrive in the response to a location sync or heartbeat, within ~2 secon
 
 | Command | Behavior | Acknowledged as |
 | --- | --- | --- |
-| `LOCATE_NOW` | Requests a high-accuracy fix, queues it, flushes immediately | `completed` or `failed` |
-| `SYNC_NOW` | Flushes the queue and polls again | `completed` |
+| `LOCATE_NOW` | Requests a fresh high-accuracy fix (bypassing cached `lastKnownLocation`), updates stationary/geofence state, flushes the queue, then acknowledges | `completed` or `failed` |
+| `SYNC_NOW` | Flushes the queue, forces a telemetry heartbeat if no batch was just uploaded, and pulls config without waking GPS | `completed` |
 | `RING` | Plays the alarm at alarm volume and posts a notification | `completed` |
 | `LOST_MODE_ON` | Enables lost mode, starts the alarm for 60 seconds, starts the service | `completed` or `failed` |
 | `LOST_MODE_OFF` | Stops the alarm and service, clears lost mode | `completed` |

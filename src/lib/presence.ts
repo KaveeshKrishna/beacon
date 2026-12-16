@@ -44,10 +44,11 @@ const DEFAULT_OFFLINE_MINUTES = 24 * 60;
  * Computes presence and offline-alert deadlines from the device's configured
  * baseline and its latest self-reported check-in cadence.
  *
- * Inside a 60-minute home geofence, a phone reporting on schedule stays
- * "online" for 91 minutes and avoids false "went quiet" emails until 105
- * minutes of silence, while leaving the fence snaps thresholds back to match
- * tighter outside intervals (e.g. 5 minutes -> configured threshold).
+ * Inside a 60-minute home geofence, a phone reporting via WorkManager (with up
+ * to 15 min flex plus Android Doze delays) stays "online" for 103 minutes and
+ * avoids false "went quiet" emails until 135 minutes of silence
+ * (`expected * 2 + 15`), while leaving the fence snaps thresholds back to
+ * match tighter outside intervals (e.g. 5 minutes -> configured threshold).
  */
 export function resolvePresenceWindows(
   config: Partial<DeviceConfig> | null | undefined,
@@ -91,7 +92,7 @@ export function resolvePresenceWindows(
 
   const onlineWindowMinutes = Math.max(
     DEFAULT_ONLINE_MINUTES,
-    Math.round(expectedIntervalMinutes * 1.45) + 4,
+    Math.round(expectedIntervalMinutes * 1.65) + 4,
   );
   const offlineWindowMinutes = Math.max(
     DEFAULT_OFFLINE_MINUTES,
@@ -101,7 +102,7 @@ export function resolvePresenceWindows(
     MAX_ALERT_MINUTES,
     Math.max(
       configuredAlertMinutes,
-      Math.round(expectedIntervalMinutes * 1.5) + 15,
+      expectedIntervalMinutes * 2 + 15,
     ),
   );
 

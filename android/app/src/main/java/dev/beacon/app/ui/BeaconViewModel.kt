@@ -803,7 +803,7 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun syncNow() = runSync("Sync now", SyncTrigger.COMMAND_POLL)
+    fun syncNow() = runSync("Sync now", SyncTrigger.MANUAL_SYNC)
 
     fun locateNow() = runSync("Locate now", SyncTrigger.MANUAL)
 
@@ -873,9 +873,9 @@ class BeaconViewModel(application: Application) : AndroidViewModel(application) 
         container.refresh()
         _feedback.value = Feedback(
             if (enabled) {
-                "Instant fence alerts are on using low-power OS geofencing and motion triggers."
+                "Instant fence alerts are on using low-power OS geofencing, motion, and Wi-Fi triggers."
             } else {
-                "Instant fence alerts are off. Fence changes are seen at the next check-in."
+                "Instant fence alerts are off. Crossings are still evaluated at regular check-ins (email alerts follow web dashboard switches)."
             },
             false,
         )

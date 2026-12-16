@@ -79,7 +79,7 @@ Each run:
 4. Deletes email logs older than 90 days, geofence events older than 180 days, and audit logs older than `AUDIT_RETENTION_DAYS`.
 5. Marks `pending` and `delivered` commands past `expires_at` as `expired`.
 6. Retries geofence emails whose `notified_at` is still null in the last 24 hours, at most 50 per run. Each row is claimed before sending, so overlapping runs do not duplicate an alert.
-7. Evaluates offline devices using each device's cadence-aware threshold (`offlineAlertMode`: `auto` scales dynamically to `max(configured, expectedInterval * 2 + 15)` min so 60-minute inside-geofence schedules do not trigger false alerts; `fixed` uses the configured delay strictly) and sends at most one alert per device per 24 hours.
+7. Evaluates offline devices using each device's cadence-aware threshold (`offlineAlertMode`: `"adaptive"` scales dynamically to `max(configured, expectedInterval * 2 + 15)` min — e.g. `135` min for a 60-minute inside-geofence schedule so WorkManager flex and Android Doze delays do not trigger false alerts — while `"fixed"` uses the configured delay strictly) and sends at most one alert per device per 24 hours.
 
 On a **VPS**, `beacon-maintenance.timer` runs every 10 minutes. On **Vercel**,
 `vercel.json` schedules one run per day at 03:00 UTC and Hobby accounts cannot
@@ -293,7 +293,11 @@ Beacon is not a covert surveillance product. If an instance is reported as used 
 
 5. If `geofence_events` has the row but `notified_at` is null, delivery failed. The maintenance cron retries it for 24 hours, at most 50 per run. A rising `geofenceRetries` in the cron response points at the email provider, not at ingest.
 
-6. A device that stops uploading cannot trigger an exit. Check the dashboard's last-seen time and [ANDROID.md](ANDROID.md#check-in-interval-and-geofences) for watcher and scheduling conditions.
+6. A device that stops uploading cannot trigger an exit. Check the dashboard's last-seen time and [ANDROID.md](ANDROID.md#check-in-interval-stationary-step-down-and-geofences) for watcher and scheduling conditions. Turning off **Instant fence alerts** on the phone does not stop email alerts — email delivery is controlled only by **Settings → Notifications → Geofence transitions** and each fence's **Notify on enter** / **Notify on exit** switches on the website.
+
+### `Last check-in` updates on `Sync now` without updating `Last fix`
+
+This is expected when no new coordinates are queued: **Last check-in** (`lastSeenAt`) tracks the most recent contact (including `SYNC_NOW` heartbeats), whereas **Last fix** (`lastLocationAt` / latest `locations.recorded_at`) tracks the most recent GPS/location fix. Use **Locate now** (`LOCATE_NOW`) to wake GPS and capture a fresh location fix. **Sync now** deliberately skips GPS to preserve battery while flushing queued points, refreshing telemetry (battery, network, SIM, cadence), and pulling updated config.
 
 ### Weekly
 

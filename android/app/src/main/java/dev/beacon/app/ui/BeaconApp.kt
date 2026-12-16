@@ -717,6 +717,12 @@ internal fun HomeScreen(
                         icon = Icons.Rounded.Sync,
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Locate now captures a fresh location fix. Sync now uploads queued points and refreshes status without waking GPS.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -1062,7 +1068,7 @@ internal fun HomeScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    "Uses low-power OS geofencing and motion triggers to verify fence crossings promptly without a 24/7 foreground notification.",
+                                    "Uses low-power OS geofencing, motion, and Wi-Fi triggers to verify fence crossings promptly without a 24/7 foreground notification. Email alerts are still controlled by Notify on enter/exit in the web dashboard; turning this off only waits for regular check-ins.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 2.dp),

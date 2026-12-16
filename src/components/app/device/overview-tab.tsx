@@ -491,36 +491,42 @@ export function DeviceOverview({
             </div>
             <div className="grid grid-cols-2 gap-1.5 p-3">
               <ActionButton
+                hint="Fresh GPS fix"
                 icon={Crosshair}
                 label="Locate now"
                 loading={sending === "LOCATE_NOW"}
                 onClick={() => void onSendCommand("LOCATE_NOW")}
               />
               <ActionButton
+                hint="Full-volume ring"
                 icon={Volume2}
                 label="Sound alarm"
                 loading={sending === "RING"}
                 onClick={() => request("RING")}
               />
               <ActionButton
+                hint="Screen lock"
                 icon={Lock}
                 label="Lock device"
                 loading={sending === "LOCK_DEVICE"}
                 onClick={() => request("LOCK_DEVICE")}
               />
               <ActionButton
+                hint="Foreground camera"
                 icon={Camera}
                 label="Request photo"
                 loading={sending === "CAPTURE_PHOTO"}
                 onClick={() => request("CAPTURE_PHOTO")}
               />
               <ActionButton
+                hint="Alert banner"
                 icon={MessageSquare}
                 label="Show message"
                 loading={sending === "MESSAGE"}
                 onClick={() => setMessageOpen(true)}
               />
               <ActionButton
+                hint="Status & queue (no GPS)"
                 icon={RefreshCw}
                 label="Sync now"
                 loading={sending === "SYNC_NOW"}
@@ -592,8 +598,8 @@ export function DeviceOverview({
               <Radio className="mt-0.5 size-3.5 shrink-0 text-faint" />
               <p className="text-[10.5px] leading-[1.6] text-faint">
                 {summary.pushEnabled
-                  ? "Firebase push wakes this phone immediately for commands. Use Locate now to capture a fresh GPS fix; Sync now flushes queued fixes and config."
-                  : "Commands wait until the app next checks in (FCM push is not registered on this device). Use Locate now for a fresh GPS fix; Sync now flushes queued fixes and config."}
+                  ? "Firebase push wakes this phone immediately for commands. Locate now wakes GPS for a fresh fix (updating Last fix); Sync now flushes queued fixes, refreshes telemetry (Last check-in, battery, network), and pulls config without using GPS."
+                  : "Commands wait until the app next checks in (FCM push is not registered on this device). Locate now wakes GPS for a fresh fix (updating Last fix); Sync now flushes queued fixes, refreshes telemetry (Last check-in, battery, network), and pulls config without using GPS."}
               </p>
             </div>
             <Link
@@ -758,23 +764,28 @@ function MapStat({
 function ActionButton({
   icon: Icon,
   label,
+  hint,
   onClick,
   loading,
 }: {
   icon: typeof Crosshair;
   label: string;
+  hint?: string;
   onClick: () => void;
   loading: boolean;
 }) {
   return (
     <button
-      className="flex flex-col items-start gap-1.5 rounded-[8px] border border-line bg-surface px-2.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-2 disabled:cursor-wait disabled:opacity-50"
+      className="flex flex-col items-start gap-1 rounded-[8px] border border-line bg-surface px-2.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface-2 disabled:cursor-wait disabled:opacity-50"
       disabled={loading}
       onClick={onClick}
       type="button"
     >
       <Icon className="size-3.5 text-muted" />
-      <span className="text-[10.5px] font-medium leading-4">{label}</span>
+      <span className="mt-0.5 text-[10.5px] font-medium leading-4">{label}</span>
+      {hint ? (
+        <span className="text-[9.5px] leading-3 text-faint">{hint}</span>
+      ) : null}
     </button>
   );
 }

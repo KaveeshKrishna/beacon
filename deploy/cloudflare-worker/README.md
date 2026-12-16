@@ -67,5 +67,5 @@ check-ins typically use under a few hundred requests/day per family.
 ## Testing failover
 
 Temporarily stop the local `beacon` container on your VPS and tap **Sync now**
-or **Send location** in the Beacon Android app. Responses during outage include
+or **Locate now** in the Beacon Android app. Responses during outage include
 `X-Beacon-Failover: neon-edge` and locations appear in Neon immediately.

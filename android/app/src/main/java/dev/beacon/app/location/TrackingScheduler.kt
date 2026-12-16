@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dev.beacon.app.core.AppPreferences
+import dev.beacon.app.core.TrackingIntervals
 import dev.beacon.app.push.FcmBridge
 import dev.beacon.app.tracking.TrackingService
 import dev.beacon.app.work.BeaconControlWorker
@@ -93,10 +94,11 @@ object TrackingScheduler {
         intervalMinutes: Int,
     ) {
         val interval = intervalMinutes.coerceAtLeast(MIN_PERIODIC_MINUTES).toLong()
+        val flexMinutes = TrackingIntervals.periodicFlexMinutes(intervalMinutes)
         val request = PeriodicWorkRequestBuilder<BeaconWorker>(
             interval,
             TimeUnit.MINUTES,
-            (interval / 2).coerceAtLeast(5),
+            flexMinutes,
             TimeUnit.MINUTES,
         )
             .setBackoffCriteria(

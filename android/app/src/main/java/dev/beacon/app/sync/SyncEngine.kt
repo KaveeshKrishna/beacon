@@ -27,6 +27,7 @@ import org.json.JSONObject
 enum class SyncTrigger {
     PERIODIC,
     MANUAL,
+    MANUAL_SYNC,
     LIVE,
     COMMAND_POLL,
     COMMAND_URGENT,
@@ -64,10 +65,18 @@ class SyncEngine(
         if (pairing == null) return Outcome.Stopped
         if (prefs.authRevoked) return Outcome.Stopped
 
+        // Snapshot scheduler inputs before local geofence observations or server
+        // config updates modify them so fence crossings always reschedule work.
+        val intervalBefore = prefs.effectiveIntervalMinutes()
+        val profileBefore = prefs.trackingProfile
+        val lostModeBefore = prefs.lostMode
+        val fencesBefore = prefs.geofences
+
         var point = providedPoint
         if (point == null &&
             trigger != SyncTrigger.COMMAND_POLL &&
             trigger != SyncTrigger.COMMAND_URGENT &&
+            trigger != SyncTrigger.MANUAL_SYNC &&
             sampler.hasForegroundPermission()
         ) {
             point = try {
@@ -84,45 +93,23 @@ class SyncEngine(
         }
         val status = DeviceStatusReader.read(context)
         if (point != null) {
-            if (!point.isMocked && trigger != SyncTrigger.LAST_GASP) {
-                prefs.recordStationaryFix(
-                    latitude = point.latitude,
-                    longitude = point.longitude,
-                    speedMps = point.speedMps?.toFloat(),
-                    recordedAtMs = point.recordedAt,
-                    accuracyM = point.accuracyM,
-                )
-            }
-            val earlyFenceDecision = prefs.observeGeofence(
-                latitude = point.latitude,
-                longitude = point.longitude,
-                accuracyM = point.accuracyM,
-                recordedAt = point.recordedAt,
-            )
-            if (earlyFenceDecision.reason == GeofenceDecisionReason.PENDING &&
-                prefs.instantFenceAlerts &&
-                !TrackingScheduler.shouldRunForegroundService(prefs)
-            ) {
-                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L, forceFresh = true)
-            }
-            val signature = "${point.recordedAt}|${point.latitude}|${point.longitude}|${point.accuracyM}"
-            if (prefs.lastQueuedFixSignature != signature) {
-                queue.enqueue(point)
-                prefs.lastQueuedFixSignature = signature
-            }
+            recordPointObservation(point, trigger, enqueueIfNew = true)
         }
 
         val hasInternet = DeviceStatusReader.hasInternet(context)
         val commands = loadPersistedCommands().toMutableList()
-        var config: DeviceConfig? = null
+        var latestConfig: DeviceConfig? = null
+        var latestPoint: LocationPoint? = point
         var networkFailure = !hasInternet
         var retry = !hasInternet && (
             trigger == SyncTrigger.COMMAND_POLL ||
                 trigger == SyncTrigger.COMMAND_URGENT ||
                 trigger == SyncTrigger.MANUAL ||
+                trigger == SyncTrigger.MANUAL_SYNC ||
                 trigger == SyncTrigger.FENCE_VERIFY
             )
         var sentSomething = false
+        var sentTelemetry = false
         var droppedCount = 0
         var droppedMessage: String? = null
 
@@ -133,8 +120,9 @@ class SyncEngine(
                 when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
                     is FlushResult.Success -> {
                         commands += result.commands
-                        if (result.config != null) config = result.config
+                        if (result.config != null) latestConfig = result.config
                         sentSomething = true
+                        sentTelemetry = true
                         val now = System.currentTimeMillis()
                         prefs.lastError = null
                         prefs.lastSyncAt = now
@@ -159,31 +147,27 @@ class SyncEngine(
                 }
             }
 
+            val nowMs = System.currentTimeMillis()
             val pendingFcm = prefs.fcmToken?.takeIf { !prefs.fcmTokenSynced }
-            val heartbeatDue = !sentSomething && (
-                System.currentTimeMillis() - prefs.lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS ||
+            val heartbeatDue = !sentTelemetry && (
+                trigger == SyncTrigger.MANUAL_SYNC ||
+                    (trigger == SyncTrigger.PERIODIC &&
+                        nowMs - prefs.lastHeartbeatAt >= PERIODIC_HEARTBEAT_MIN_GAP_MS) ||
+                    nowMs - prefs.lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS ||
                     pendingFcm != null
                 )
             if (!retry && heartbeatDue) {
                 when (
-                    val result = api.heartbeat(
-                        serverUrl = pairing.serverUrl,
-                        token = pairing.token,
-                        batteryLevel = status.batteryLevel,
-                        isCharging = status.isCharging,
-                        networkType = status.networkType,
-                        simState = status.simState,
-                        appVersion = BuildConfig.VERSION_NAME,
-                        androidVersion = android.os.Build.VERSION.RELEASE,
-                        fcmToken = pendingFcm,
-                        cadence = prefs.cadenceReport(status.isCharging),
-                    )
+                    val result = sendHeartbeat(pairing.serverUrl, pairing.token, status, pendingFcm)
                 ) {
                     is ApiResult.Success -> {
                         commands += result.value.commands
-                        config = result.value.config
+                        latestConfig = result.value.config
                         sentSomething = true
-                        prefs.lastHeartbeatAt = System.currentTimeMillis()
+                        sentTelemetry = true
+                        val syncedAt = System.currentTimeMillis()
+                        prefs.lastSyncAt = syncedAt
+                        prefs.lastHeartbeatAt = syncedAt
                         if (pendingFcm != null && !result.value.failover) {
                             prefs.fcmTokenSynced = true
                         }
@@ -223,8 +207,9 @@ class SyncEngine(
                 ) {
                     is ApiResult.Success -> {
                         commands += result.value.commands
-                        config = result.value.config
+                        latestConfig = result.value.config
                         sentSomething = true
+                        prefs.lastSyncAt = System.currentTimeMillis()
                         prefs.lastError = null
                     }
                     is ApiResult.Failure -> {
@@ -251,32 +236,18 @@ class SyncEngine(
         }
 
         if (networkFailure) {
-            prefs.lastError = if (queue.count() > 0) {
-                "Offline. ${queue.count()} location points are waiting to upload."
-            } else {
-                "Offline. Tracking continues and will sync when the connection returns."
-            }
+            prefs.lastError = formatOfflineError()
         } else if (droppedCount > 0) {
-            prefs.lastError = buildString {
-                append(droppedCount)
-                append(" queued point")
-                if (droppedCount != 1) append("s")
-                append(" could not be accepted and were removed")
-                droppedMessage?.takeIf { it.isNotBlank() }?.let {
-                    append(": ")
-                    append(it.take(160))
-                }
-                append('.')
-            }
+            prefs.lastError = formatDroppedError(droppedCount, droppedMessage)
         }
 
-        config?.let { applyConfig(it, point) }
+        latestConfig?.let { applyConfigPrefs(it, latestPoint) }
 
         val dedupedCommands = commands.distinctBy { it.id }
         savePersistedCommands(dedupedCommands)
 
-        var needsAnotherFlush = false
         val remainingCommands = mutableListOf<DeviceCommand>()
+        var hasExtraClaimedCommands = false
         for (command in dedupedCommands) {
             val outcome = try {
                 commandHandler.handle(command)
@@ -289,7 +260,100 @@ class SyncEngine(
             when (outcome) {
                 is CommandHandler.Outcome.Deferred -> Unit
                 is CommandHandler.Outcome.Ack -> {
-                    needsAnotherFlush = needsAnotherFlush || outcome.needsFlush
+                    outcome.capturedPoint?.let { captured ->
+                        latestPoint = captured
+                        recordPointObservation(captured, SyncTrigger.MANUAL, enqueueIfNew = false)
+                    }
+                    // Upload queued points or forced telemetry before acknowledging
+                    // LOCATE_NOW / SYNC_NOW so the dashboard sees the fresh data as
+                    // soon as the command turns "completed".
+                    if (outcome.needsFlush && hasInternet && queue.count() > 0) {
+                        var batches = 0
+                        while (queue.count() > 0 && batches < MAX_FLUSH_BATCHES) {
+                            batches += 1
+                            when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
+                                is FlushResult.Success -> {
+                                    val flushedAt = System.currentTimeMillis()
+                                    prefs.lastSyncAt = flushedAt
+                                    prefs.lastHeartbeatAt = flushedAt
+                                    sentSomething = true
+                                    sentTelemetry = true
+                                    if (result.commands.isNotEmpty()) {
+                                        remainingCommands += result.commands
+                                        hasExtraClaimedCommands = true
+                                    }
+                                    if (result.config != null) {
+                                        latestConfig = result.config
+                                        applyConfigPrefs(result.config, latestPoint)
+                                    }
+                                    if (result.dropped > 0) {
+                                        droppedCount += result.dropped
+                                        droppedMessage = result.message
+                                        prefs.lastError = formatDroppedError(droppedCount, droppedMessage)
+                                    } else {
+                                        prefs.lastError = null
+                                    }
+                                }
+                                is FlushResult.Failure -> {
+                                    if (result.revoked) {
+                                        handleRevoked()
+                                        onStateChanged()
+                                        return Outcome.Stopped
+                                    }
+                                    networkFailure = networkFailure || result.networkFailure
+                                    retry = retry || result.retry
+                                    if (result.networkFailure) {
+                                        prefs.lastError = formatOfflineError()
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    } else if (outcome.forceTelemetry && !sentTelemetry && hasInternet && !retry) {
+                        val pendingFcm = prefs.fcmToken?.takeIf { !prefs.fcmTokenSynced }
+                        when (
+                            val hb = sendHeartbeat(pairing.serverUrl, pairing.token, status, pendingFcm)
+                        ) {
+                            is ApiResult.Success -> {
+                                if (hb.value.commands.isNotEmpty()) {
+                                    remainingCommands += hb.value.commands
+                                    hasExtraClaimedCommands = true
+                                }
+                                latestConfig = hb.value.config
+                                applyConfigPrefs(hb.value.config, latestPoint)
+                                sentSomething = true
+                                sentTelemetry = true
+                                val syncedAt = System.currentTimeMillis()
+                                prefs.lastSyncAt = syncedAt
+                                prefs.lastHeartbeatAt = syncedAt
+                                if (pendingFcm != null && !hb.value.failover) {
+                                    prefs.fcmTokenSynced = true
+                                }
+                                prefs.lastError = null
+                            }
+                            is ApiResult.Failure -> {
+                                if (hb.kind == FailureKind.UNAUTHORIZED) {
+                                    handleRevoked()
+                                    onStateChanged()
+                                    return Outcome.Stopped
+                                }
+                                if (hb.kind == FailureKind.NETWORK) networkFailure = true
+                                if (hb.kind == FailureKind.NETWORK ||
+                                    hb.kind == FailureKind.RATE_LIMITED ||
+                                    hb.kind == FailureKind.HTTP
+                                ) {
+                                    retry = true
+                                }
+                                prefs.lastError = hb.message
+                            }
+                        }
+                    }
+
+                    if (!hasInternet || (outcome.forceTelemetry && !sentTelemetry && retry)) {
+                        remainingCommands += command
+                        continue
+                    }
+
                     val ackResult = api.acknowledge(
                         serverUrl = pairing.serverUrl,
                         token = pairing.token,
@@ -308,27 +372,23 @@ class SyncEngine(
                 }
             }
         }
-        savePersistedCommands(remainingCommands)
+        savePersistedCommands(remainingCommands.distinctBy { it.id })
 
-        if (needsAnotherFlush && hasInternet && queue.count() > 0) {
-            when (val result = flushQueue(pairing.serverUrl, pairing.token, status)) {
-                is FlushResult.Success -> {
-                    val flushedAt = System.currentTimeMillis()
-                    prefs.lastSyncAt = flushedAt
-                    prefs.lastHeartbeatAt = flushedAt
-                    prefs.lastError = null
-                    sentSomething = true
-                    result.config?.let { applyConfig(it, point) }
-                }
-                is FlushResult.Failure -> {
-                    if (result.revoked) {
-                        handleRevoked()
-                        onStateChanged()
-                        return Outcome.Stopped
-                    }
-                    retry = retry || result.retry
-                }
-            }
+        syncScheduleIfNeeded(
+            intervalBefore = intervalBefore,
+            profileBefore = profileBefore,
+            lostModeBefore = lostModeBefore,
+            fencesBefore = fencesBefore,
+        )
+
+        if (hasExtraClaimedCommands) {
+            TrackingScheduler.syncUrgent(context, commandOnly = true)
+        } else if (trigger == SyncTrigger.PERIODIC && networkFailure && !retry) {
+            TrackingScheduler.syncUrgent(
+                context,
+                commandOnly = queue.count() == 0,
+                requireNetwork = true,
+            )
         }
 
         onStateChanged()
@@ -338,7 +398,7 @@ class SyncEngine(
                 prefs.lastError ?: "The server could not be reached. It will retry.",
             )
         }
-        if (!sentSomething && queue.count() == 0 && point == null) {
+        if (!sentSomething && queue.count() == 0 && latestPoint == null) {
             return Outcome.Done("Nothing new to sync.")
         }
         return Outcome.Done(
@@ -416,7 +476,84 @@ class SyncEngine(
         return result.kind == FailureKind.HTTP && status in PERMANENT_REJECTION_STATUSES
     }
 
-    private fun applyConfig(config: DeviceConfig, point: LocationPoint?) {
+    private fun formatOfflineError(): String = if (queue.count() > 0) {
+        "Offline. ${queue.count()} location points are waiting to upload."
+    } else {
+        "Offline. Tracking continues and will sync when the connection returns."
+    }
+
+    private fun formatDroppedError(count: Int, message: String?): String = buildString {
+        append(count)
+        append(" queued point")
+        if (count != 1) append("s")
+        append(" could not be accepted and were removed")
+        message?.takeIf { it.isNotBlank() }?.let {
+            append(": ")
+            append(it.take(160))
+        }
+        append('.')
+    }
+
+    private fun observeGeofenceAndVerify(observed: LocationPoint) {
+        val decision = prefs.observeGeofence(
+            latitude = observed.latitude,
+            longitude = observed.longitude,
+            accuracyM = observed.accuracyM,
+            recordedAt = observed.recordedAt,
+        )
+        if (decision.reason == GeofenceDecisionReason.PENDING &&
+            prefs.instantFenceAlerts &&
+            !TrackingScheduler.shouldRunForegroundService(prefs)
+        ) {
+            TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L, forceFresh = true)
+        }
+    }
+
+    private fun recordPointObservation(
+        observed: LocationPoint,
+        observedTrigger: SyncTrigger,
+        enqueueIfNew: Boolean,
+    ) {
+        if (!observed.isMocked && observedTrigger != SyncTrigger.LAST_GASP) {
+            prefs.recordStationaryFix(
+                latitude = observed.latitude,
+                longitude = observed.longitude,
+                speedMps = observed.speedMps?.toFloat(),
+                recordedAtMs = observed.recordedAt,
+                accuracyM = observed.accuracyM,
+            )
+        }
+        observeGeofenceAndVerify(observed)
+        val signature = "${observed.recordedAt}|${observed.latitude}|${observed.longitude}|${observed.accuracyM}"
+        if (enqueueIfNew) {
+            if (prefs.lastQueuedFixSignature != signature) {
+                queue.enqueue(observed)
+                prefs.lastQueuedFixSignature = signature
+            }
+        } else {
+            prefs.lastQueuedFixSignature = signature
+        }
+    }
+
+    private suspend fun sendHeartbeat(
+        serverUrl: String,
+        token: String,
+        status: DeviceStatus,
+        pendingFcm: String?,
+    ) = api.heartbeat(
+        serverUrl = serverUrl,
+        token = token,
+        batteryLevel = status.batteryLevel,
+        isCharging = status.isCharging,
+        networkType = status.networkType,
+        simState = status.simState,
+        appVersion = BuildConfig.VERSION_NAME,
+        androidVersion = android.os.Build.VERSION.RELEASE,
+        fcmToken = pendingFcm,
+        cadence = prefs.cadenceReport(status.isCharging),
+    )
+
+    private fun applyConfigPrefs(config: DeviceConfig, point: LocationPoint?) {
         prefs.offlineAlertMinutes = config.offlineAlertMinutes
         if (config.fallbackSmsProvided) {
             prefs.fallbackSmsNumber = config.fallbackSmsNumber
@@ -426,16 +563,13 @@ class SyncEngine(
             prefs.mobileSession = null
         }
 
-        val intervalBefore = prefs.effectiveIntervalMinutes()
-        val profileChanged = prefs.trackingProfile != config.trackingProfile
-        if (profileChanged) {
+        if (prefs.trackingProfile != config.trackingProfile) {
             prefs.trackingProfile = config.trackingProfile
         }
 
         // Update lost mode before scheduling: leaving lost mode must restore
         // periodic work, otherwise the phone would have no next check-in.
-        val lostModeChanged = prefs.lostMode != config.lostMode
-        if (lostModeChanged) {
+        if (prefs.lostMode != config.lostMode) {
             prefs.lostMode = config.lostMode
             if (!config.lostMode) {
                 prefs.ownerCallbackNumber = null
@@ -445,33 +579,35 @@ class SyncEngine(
         val fencesChanged = prefs.geofences != config.geofences
         prefs.geofences = config.geofences
         if (point != null) {
-            val decision = prefs.observeGeofence(
-                latitude = point.latitude,
-                longitude = point.longitude,
-                accuracyM = point.accuracyM,
-                recordedAt = point.recordedAt,
-            )
-            if (decision.reason == GeofenceDecisionReason.PENDING &&
-                prefs.instantFenceAlerts &&
-                !TrackingScheduler.shouldRunForegroundService(prefs)
-            ) {
-                TrackingScheduler.verifyFenceSoon(context, delaySeconds = 25L, forceFresh = true)
-            }
+            observeGeofenceAndVerify(point)
         } else if (fencesChanged) {
             // Without a fix the current fence is unknown. Treat the device as
             // away from all fences so the next check-in is the attentive one.
             prefs.clearGeofenceState()
         }
+    }
 
+    private fun syncScheduleIfNeeded(
+        intervalBefore: Int,
+        profileBefore: String,
+        lostModeBefore: Boolean,
+        fencesBefore: List<dev.beacon.app.core.GeofenceInfo>,
+    ) {
+        val intervalAfter = prefs.effectiveIntervalMinutes()
+        val targetPeriodic = maxOf(intervalAfter, TrackingScheduler.MIN_PERIODIC_MINUTES)
         val controlIntervalMismatch =
             (prefs.fcmTokenSynced && prefs.scheduledControlMinutes in 1..60) ||
                 (!prefs.fcmTokenSynced && prefs.scheduledControlMinutes > 60)
+        val periodicIntervalMismatch =
+            !TrackingScheduler.shouldRunForegroundService(prefs) &&
+                prefs.scheduledIntervalMinutes != targetPeriodic
 
-        if (intervalBefore != prefs.effectiveIntervalMinutes() ||
-            profileChanged ||
-            lostModeChanged ||
-            fencesChanged ||
-            controlIntervalMismatch
+        if (intervalBefore != intervalAfter ||
+            profileBefore != prefs.trackingProfile ||
+            lostModeBefore != prefs.lostMode ||
+            fencesBefore != prefs.geofences ||
+            controlIntervalMismatch ||
+            periodicIntervalMismatch
         ) {
             TrackingScheduler.scheduleFromPreferences(context, prefs)
         }
@@ -551,6 +687,7 @@ class SyncEngine(
         const val MAX_BATCH = 200
         const val MAX_FLUSH_BATCHES = 5
         const val HEARTBEAT_INTERVAL_MS = 25 * 60_000L
+        const val PERIODIC_HEARTBEAT_MIN_GAP_MS = 5 * 60_000L
         val PERMANENT_REJECTION_STATUSES = setOf(400, 413, 415, 422)
     }
 }

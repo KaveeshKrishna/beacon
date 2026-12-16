@@ -130,4 +130,12 @@ class TrackingIntervalsTest {
         assertEquals(5, TrackingIntervals.automaticInside("balanced", 5))
         assertEquals(60, TrackingIntervals.automaticInside("balanced", 0))
     }
+
+    @Test
+    fun periodicFlexBoundsWorkManagerJitterWindow() {
+        assertEquals(5L, TrackingIntervals.periodicFlexMinutes(15))
+        assertEquals(7L, TrackingIntervals.periodicFlexMinutes(30))
+        assertEquals(15L, TrackingIntervals.periodicFlexMinutes(60))
+        assertEquals(15L, TrackingIntervals.periodicFlexMinutes(120))
+    }
 }

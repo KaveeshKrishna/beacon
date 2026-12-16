@@ -216,7 +216,7 @@ function mergeWorkerCadenceConfig(
   };
 }
 
-function effectiveWorkerOfflineMinutes(
+export function effectiveWorkerOfflineMinutes(
   config: WorkerDeviceConfig | null | undefined,
 ): number {
   const configured =
@@ -229,7 +229,7 @@ function effectiveWorkerOfflineMinutes(
   if (typeof interval !== "number" || !Number.isFinite(interval) || interval < 1) {
     return configured;
   }
-  return Math.min(10_080, Math.max(configured, Math.round(interval * 1.5) + 15));
+  return Math.min(10_080, Math.max(configured, interval * 2 + 15));
 }
 
 async function readBoundedBody(

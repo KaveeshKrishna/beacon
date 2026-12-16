@@ -81,6 +81,7 @@ export function DeviceDetail({
   const pointsRef = useRef(points);
   const mountedRangeRef = useRef(initial.range);
   const locationsInFlightRef = useRef(false);
+  const pendingFullReloadRef = useRef(false);
   const commandsInFlightRef = useRef(false);
   const geofencesInFlightRef = useRef(false);
   const burstUntilRef = useRef(0);
@@ -93,7 +94,11 @@ export function DeviceDetail({
 
   const loadLocations = useCallback(
     async (fullRange = false) => {
-      if (locationsInFlightRef.current || document.visibilityState === "hidden") {
+      if (document.visibilityState === "hidden") {
+        return;
+      }
+      if (locationsInFlightRef.current) {
+        if (fullRange) pendingFullReloadRef.current = true;
         return;
       }
       locationsInFlightRef.current = true;
@@ -133,6 +138,10 @@ export function DeviceDetail({
         // Polling failures are silent; the next tick retries.
       } finally {
         locationsInFlightRef.current = false;
+        if (pendingFullReloadRef.current) {
+          pendingFullReloadRef.current = false;
+          void loadLocations(true);
+        }
       }
     },
     [deviceId, range, rangeHours],
@@ -254,10 +263,19 @@ export function DeviceDetail({
       void loadLocations(true);
       void loadGeofences();
     } else if (event.kind === "command") {
-      void loadCommands();
-      void loadLocations(true);
-      burstUntilRef.current = 0;
-      setBurstActive(false);
+      void (async () => {
+        const [latestCmds] = await Promise.all([
+          loadCommands(),
+          loadLocations(true),
+        ]);
+        const hasActiveCommand = latestCmds?.some(
+          (cmd) => cmd.status === "pending" || cmd.status === "delivered",
+        );
+        if (latestCmds && !hasActiveCommand) {
+          burstUntilRef.current = 0;
+          setBurstActive(false);
+        }
+      })();
     } else if (event.kind === "geofence") {
       void loadGeofences();
     } else if (event.kind === "photo") {

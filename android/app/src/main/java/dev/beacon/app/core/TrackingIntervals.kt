@@ -63,4 +63,7 @@ object TrackingIntervals {
             automaticOutside(profile, outsideOverride)
         }
     }
+
+    fun periodicFlexMinutes(intervalMinutes: Int): Long =
+        (intervalMinutes.coerceAtLeast(15) / 4L).coerceIn(5L, 15L)
 }

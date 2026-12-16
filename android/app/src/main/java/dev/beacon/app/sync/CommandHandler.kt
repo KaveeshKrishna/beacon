@@ -3,6 +3,7 @@ package dev.beacon.app.sync
 import android.content.Context
 import dev.beacon.app.core.AppPreferences
 import dev.beacon.app.core.PendingPhoto
+import dev.beacon.app.data.LocationPoint
 import dev.beacon.app.data.QueueStore
 import dev.beacon.app.location.LocationSampler
 import dev.beacon.app.media.AlarmPlayer
@@ -24,6 +25,8 @@ class CommandHandler(
             val status: String,
             val result: JSONObject,
             val needsFlush: Boolean = false,
+            val forceTelemetry: Boolean = false,
+            val capturedPoint: LocationPoint? = null,
         ) : Outcome
 
         data object Deferred : Outcome
@@ -32,7 +35,12 @@ class CommandHandler(
     suspend fun handle(command: DeviceCommand): Outcome {
         return when (command.type) {
             "LOCATE_NOW" -> locateNow()
-            "SYNC_NOW" -> ack("completed", "Sync requested. Queued points will upload now.", needsFlush = true)
+            "SYNC_NOW" -> ack(
+                status = "completed",
+                message = "Queued points and device telemetry synced.",
+                needsFlush = true,
+                forceTelemetry = true,
+            )
             "RING" -> ring()
             "LOST_MODE_ON" -> enableLostMode(command)
             "LOST_MODE_OFF" -> disableLostMode()
@@ -45,7 +53,7 @@ class CommandHandler(
 
     private suspend fun locateNow(): Outcome {
         val point = try {
-            sampler.collect(highAccuracy = true)
+            sampler.collect(highAccuracy = true, bypassLastKnownCache = true)
         } catch (_: Exception) {
             null
         }
@@ -53,7 +61,12 @@ class CommandHandler(
             return ack("failed", "No location fix was available. Check location permissions.")
         }
         queue.enqueue(point)
-        return ack("completed", "A fresh location was captured and queued.", needsFlush = true)
+        return ack(
+            status = "completed",
+            message = "A fresh location was captured and queued.",
+            needsFlush = true,
+            capturedPoint = point,
+        )
     }
 
     private fun ring(): Outcome {
@@ -160,9 +173,13 @@ class CommandHandler(
         status: String,
         message: String,
         needsFlush: Boolean = false,
+        forceTelemetry: Boolean = false,
+        capturedPoint: LocationPoint? = null,
     ): Outcome.Ack = Outcome.Ack(
         status = status,
         result = JSONObject().put("message", message),
         needsFlush = needsFlush,
+        forceTelemetry = forceTelemetry,
+        capturedPoint = capturedPoint,
     )
 }

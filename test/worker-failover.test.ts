@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import { evaluateWorkerGeofence } from "../deploy/cloudflare-worker/src/geofence";
 import {
   createWorker,
+  effectiveWorkerOfflineMinutes,
   hashDeviceToken as workerHashDeviceToken,
   type Env,
   type SqlClient,
 } from "../deploy/cloudflare-worker/src/index";
+import { resolvePresenceWindows } from "@/lib/presence";
 import { hashDeviceToken as serverHashDeviceToken } from "@/lib/auth/device";
 import { getEnv } from "@/lib/env";
 
@@ -302,5 +304,21 @@ describe("cloudflare failover worker", () => {
     expect(String(jsonArg)).toContain('"offlineAlertMinutes":45');
     expect(String(jsonArg)).toContain('"effectiveIntervalMinutes":60');
     expect(String(jsonArg)).toContain('"insideGeofenceName":"Home"');
+  });
+
+  it("matches server adaptive and fixed offline alert thresholds", () => {
+    for (const cfg of [
+      { offlineAlertMinutes: 45, effectiveIntervalMinutes: 60 },
+      { offlineAlertMinutes: 45, effectiveIntervalMinutes: 5 },
+      { offlineAlertMinutes: 45, effectiveIntervalMinutes: 120 },
+      { offlineAlertMinutes: 30, offlineAlertMode: "fixed" as const, effectiveIntervalMinutes: 60 },
+    ]) {
+      expect(effectiveWorkerOfflineMinutes(cfg)).toBe(
+        resolvePresenceWindows(cfg).effectiveOfflineAlertMinutes,
+      );
+    }
+    expect(
+      effectiveWorkerOfflineMinutes({ offlineAlertMinutes: 45, effectiveIntervalMinutes: 60 }),
+    ).toBe(135);
   });
 });

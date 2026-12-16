@@ -149,11 +149,20 @@ Returns active (non-revoked) devices for the signed-in user, newest activity fir
         "networkType": "wifi",
         "simState": "READY",
         "fallbackSmsConfigured": false,
+        "pushEnabled": true,
         "lostModeAt": null,
         "pairedAt": "2026-10-20T09:12:00.000Z",
         "lastSeenAt": "2026-10-23T14:02:00.000Z",
         "lastLocationAt": "2026-10-23T14:01:40.000Z",
         "offlineAlertMinutes": 45,
+        "offlineAlertMode": "adaptive",
+        "effectiveOfflineAlertMinutes": 135,
+        "expectedIntervalMinutes": 60,
+        "onlineWindowMinutes": 103,
+        "cadenceMode": "automatic",
+        "insideGeofence": true,
+        "insideGeofenceName": "Home",
+        "motionState": "stationary",
         "lastLocation": {
           "id": 9182,
           "recordedAt": "2026-10-23T14:01:40.000Z",
@@ -177,7 +186,7 @@ Returns active (non-revoked) devices for the signed-in user, newest activity fir
 }
 ```
 
-`presence` is derived from `lastSeenAt`: `online` within 10 minutes, `stale` within 24 hours, otherwise `offline`. `status` is `active` or `lost`; revoked devices are omitted.
+`presence` is derived from `lastSeenAt` using `resolvePresenceWindows(device.config)`: when a device reports its active cadence (`expectedIntervalMinutes`), `onlineWindowMinutes = max(12, round(expected * 1.65) + 4)` (e.g., `103` min for a 60-min inside-fence interval, `12` min for a 5-min outside interval) and `offlineWindowMinutes = max(1440, expected * 6)` (`online` within `onlineWindowMinutes`, `stale` within `offlineWindowMinutes`, otherwise `offline`; devices without a cadence fall back to `12` min / `24` hours). `status` is `active` or `lost`; revoked devices are omitted.
 
 #### `POST /api/devices/pairing-code`
 
@@ -235,7 +244,8 @@ Updates device settings. At least one field is required.
 {
   "name": "Pixel 7",
   "trackingProfile": "high",
-  "offlineAlertMinutes": 30,
+  "offlineAlertMinutes": 45,
+  "offlineAlertMode": "adaptive",
   "fallbackSmsNumber": "+447700900123"
 }
 ```
@@ -245,6 +255,7 @@ Updates device settings. At least one field is required.
 | `name` | 1–80 characters, control characters stripped |
 | `trackingProfile` | `low`, `balanced`, or `high` |
 | `offlineAlertMinutes` | Integer 10–10,080 |
+| `offlineAlertMode` | `"adaptive"` (default: `max(offlineAlertMinutes, expected * 2 + 15)`) or `"fixed"` |
 | `fallbackSmsNumber` | E.164 (`+` and 7–15 digits); empty string clears it |
 
 Changing `fallbackSmsNumber` encrypts it with AES-256-GCM and AAD `sms:{deviceId}`. The response is `{ "summary": DeviceSummary }`. The device receives the new configuration on its next location upload, heartbeat, or command poll.
@@ -289,7 +300,7 @@ Without `since`, returns up to 1,500 points in the range. With `since`, returns 
 }
 ```
 
-Invalid queries return `422 invalid_query`. A `since` value more than one minute in the future is rejected.
+Invalid queries return `422 invalid_query`. A `since` value more than 10 minutes in the future is rejected (matching ingest clock-skew limits).
 
 ### Geofences
 
@@ -317,7 +328,7 @@ Returns all geofences for the device. A device may have at most 20.
 | `radiusM` | Integer 50–50,000 |
 | `notifyOnEnter` / `notifyOnExit` | Booleans, default `true` |
 
-Returns `201` with `{ "geofence": GeofenceDto }`. The first location observed after creation establishes a baseline and does not send an alert; only transitions after that do.
+Returns `201` with `{ "geofence": GeofenceDto }`. The first location observed after creation establishes a baseline and does not send an alert; only transitions after that do. Email delivery is governed server-side by account `notifyGeofence` and per-fence `notifyOnEnter` / `notifyOnExit` flags (the Android app's **Instant fence alerts** toggle only controls device-side wake-ups for timeliness).
 
 #### `PATCH /api/geofences/:id`
 
@@ -353,14 +364,14 @@ Allowed types:
 
 | Type | Effect on the device | Notes |
 | --- | --- | --- |
-| `LOCATE_NOW` | Takes a high-accuracy fix, queues it, then flushes | Fails if no provider or permission |
+| `LOCATE_NOW` | Takes a fresh high-accuracy fix (bypassing cached `lastKnownLocation`), updates stationary/geofence state, flushes the queue, then acknowledges | Fails if no provider or permission |
 | `RING` | Starts the alarm and alarm notification | Can be silenced on the device |
 | `LOST_MODE_ON` | Enables lost mode, stores optional `message`/`contactNumber`, starts the foreground service if Android permits, starts a 60-second alarm | Dashboard status changes immediately; execution is confirmed by the device |
 | `LOST_MODE_OFF` | Disables lost mode, stops the service and alarm | |
 | `LOCK_DEVICE` | Calls `DevicePolicyManager.lockNow()` | Requires device-admin; otherwise `unsupported` |
 | `CAPTURE_PHOTO` | Posts a photo-request notification and waits | Never silent; requires a person to open the app |
 | `MESSAGE` | Shows a notification and stores the message for the lost screen | 200 characters |
-| `SYNC_NOW` | Acknowledges, then immediately flushes the queue | |
+| `SYNC_NOW` | Flushes queued points, forces a telemetry heartbeat if no batch was just uploaded, pulls config without waking GPS, then acknowledges | Updates `Last check-in` & telemetry without modifying `Last fix` unless queued points upload |
 
 Commands expire after 24 hours. The server returns:
 
@@ -627,9 +638,16 @@ Uploads a batch (plus optional coalesced heartbeat metadata: `simState`, `appVer
     }
   ],
   "simState": "READY",
-  "appVersion": "0.2.0",
+  "appVersion": "0.3.0",
   "androidVersion": "16",
-  "fcmToken": "optional-fcm-token"
+  "fcmToken": "optional-fcm-token",
+  "cadence": {
+    "effectiveIntervalMinutes": 60,
+    "cadenceMode": "automatic",
+    "insideGeofence": true,
+    "insideGeofenceName": "Home",
+    "motionState": "stationary"
+  }
 }
 ```
 
@@ -689,8 +707,15 @@ Updates device state without a location fix and claims commands.
   "networkType": "cellular",
   "simState": "READY",
   "fcmToken": "optional-fcm-token",
-  "appVersion": "0.2.0",
-  "androidVersion": "16"
+  "appVersion": "0.3.0",
+  "androidVersion": "16",
+  "cadence": {
+    "effectiveIntervalMinutes": 60,
+    "cadenceMode": "automatic",
+    "insideGeofence": true,
+    "insideGeofenceName": "Home",
+    "motionState": "stationary"
+  }
 }
 ```
 
@@ -711,7 +736,7 @@ Response:
 
 ### `GET /api/device/commands`
 
-Polls for pending commands. Returns the same `commands` and `config` shape as heartbeat. Claiming marks rows `delivered` and returns at most eight, oldest first. When FCM push is active, commands wake devices within seconds and fallback polling runs every 12 hours (or every 30 minutes / 60 on `low` without FCM, and every 2 minutes in Lost Mode).
+Polls for pending commands, updates `lastSeenAt`, and clears any resolved offline alert marker. Returns the same `commands` and `config` shape as heartbeat. Claiming marks rows `delivered` and returns at most eight, oldest first. When FCM push is active, commands wake devices within seconds and fallback polling runs every 12 hours (or every 30 minutes / 60 on `low` without FCM, and every 2 minutes in Lost Mode).
 
 ### `POST /api/device/commands/ack`
 

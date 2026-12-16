@@ -218,11 +218,11 @@ export function DeviceSettingsTab({
             </label>
             <p className="text-[10.5px] leading-4 text-muted">
               {adaptiveOfflineAlert
-                ? `Automatically raises the quiet-device threshold when a device checks in less often (currently effective at ${summary.effectiveOfflineAlertMinutes} min${
+                ? `Automatically scales the quiet-device threshold to 2× the reported check-in interval + 15 min (currently effective at ${summary.effectiveOfflineAlertMinutes} min${
                     summary.expectedIntervalMinutes
                       ? ` for a ${summary.expectedIntervalMinutes} min interval`
                       : ""
-                  }) while keeping tight alerts outside fences.`
+                  }) so WorkManager flex and Android Doze do not trigger false alerts indoors, while keeping tight alerts outside fences. Inside/outside check-in intervals are set in the Android app.`
                 : "Fixed mode uses the exact number of minutes below even when the phone is on a longer inside-geofence interval."}
             </p>
             <Field

@@ -125,8 +125,8 @@ Alert email is opt-in per user and per alert type in **Settings → Notification
 
 | Alert | Evaluation | Cooldown |
 | --- | --- | --- |
-| Geofence enter/exit | On location ingest, after the first baseline observation | Per event; deduplicated by state change |
-| Offline | Maintenance cron, after `offlineAlertMinutes` (default 45) | 24 hours per device |
+| Geofence enter/exit | On location ingest, after the first baseline observation (if `users.notifyGeofence` and per-fence `notifyOnEnter`/`notifyOnExit` are on) | Per event; deduplicated by state change |
+| Offline | Maintenance cron, after `effectiveOfflineAlertMinutes` (`"adaptive"`: `max(offlineAlertMinutes, expectedInterval * 2 + 15)`, e.g. `135` min for `60`-min inside-fence; `"fixed"`: `offlineAlertMinutes`, default `45`) | 24 hours per device |
 | Low battery | On ingest, ≤15%, not charging | 12 hours per device |
 | SIM change | On heartbeat/ingest when the state changes | 6 hours per device |
 
