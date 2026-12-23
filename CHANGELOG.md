@@ -8,7 +8,9 @@ Because Beacon handles location data and device control, security-relevant chang
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Static, browser-only interactive demo (`beacon-demo/`, `src/lib/demo/`, `src/components/demo/`).** Builds Beacon's Next.js 15 web console with `NEXT_PUBLIC_DEMO_MODE=1` (`output: "export"`) into a self-contained static bundle using fabricated Portland, OR telemetry, client-side `fetch` and `EventSource` shims, synthetic JPEG evidence captures, a 15-second live movement/command simulator, and strictly in-memory session state that resets on page refresh. Production `next build` / Docker standalone builds are unaffected, and `beacon-demo/` is excluded via `.dockerignore`.
 
 ---
 

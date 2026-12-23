@@ -14,6 +14,7 @@ const config = [
       "deploy/**",
       "public/**",
       "android/**",
+      "beacon-demo/dist/**",
       "next-env.d.ts",
       "coverage/**",
     ],

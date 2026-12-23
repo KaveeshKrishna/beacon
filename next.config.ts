@@ -18,10 +18,13 @@ const securityHeaders = [
   { key: "X-DNS-Prefetch-Control", value: "off" },
 ];
 
+const isDemoBuild = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+
 const nextConfig: NextConfig = {
-  output: "standalone",
+  output: isDemoBuild ? "export" : "standalone",
   reactStrictMode: true,
   poweredByHeader: false,
+  ...(isDemoBuild ? { images: { unoptimized: true } } : {}),
   serverExternalPackages: [
     "hash-wasm",
     "@neondatabase/serverless",
@@ -30,21 +33,25 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },
-  async headers() {
-    return [
-      {
-        source: "/(.*)",
-        headers: securityHeaders,
-      },
-      {
-        source: "/downloads/:path*",
-        headers: [
-          { key: "Content-Disposition", value: "attachment" },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-        ],
-      },
-    ];
-  },
+  ...(isDemoBuild
+    ? {}
+    : {
+        async headers() {
+          return [
+            {
+              source: "/(.*)",
+              headers: securityHeaders,
+            },
+            {
+              source: "/downloads/:path*",
+              headers: [
+                { key: "Content-Disposition", value: "attachment" },
+                { key: "X-Content-Type-Options", value: "nosniff" },
+              ],
+            },
+          ];
+        },
+      }),
 };
 
 export default nextConfig;

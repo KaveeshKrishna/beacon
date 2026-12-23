@@ -1,0 +1,27 @@
+# Static hosting for the Beacon interactive demo build (zero Docker containers,
+# zero Node runtime). Replace DEMO_DOMAIN and the dist path, append to your
+# Caddyfile, validate (`caddy validate`), and reload Caddy.
+
+http://DEMO_DOMAIN {
+    root * /path/to/beacon/beacon-demo/dist
+    encode zstd gzip
+
+    @devicesRoute {
+        path /app/devices/*
+        not path /app/devices/_.html
+        not path /app/devices/_.txt
+        not path /app/devices/*.html
+        not path /app/devices/*.txt
+    }
+    rewrite @devicesRoute /app/devices/_.html
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+        X-Robots-Tag "noindex, nofollow"
+    }
+
+    try_files {path} {path}.html /index.html
+    file_server
+}

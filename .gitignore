@@ -75,3 +75,6 @@ public/maplibre/
 
 # Cloudflare Wrangler local cache/state
 .wrangler/
+
+# Static demo build artifact
+beacon-demo/dist/

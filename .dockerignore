@@ -1,6 +1,7 @@
 node_modules
 .next
 android
+beacon-demo
 coverage
 .git
 .github
